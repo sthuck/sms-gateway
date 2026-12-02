@@ -216,7 +216,7 @@ Confirm discovery:
 curl -sS "http://127.0.0.1:9000/application/o/sms-gateway/.well-known/openid-configuration" | head
 ```
 
-Homelab hostnames and Helm wiring: `docs/deployment-auth.md`.
+Production hostnames and Helm wiring: `docs/deployment-auth.md`.
 
 ### Backend env for local OIDC
 

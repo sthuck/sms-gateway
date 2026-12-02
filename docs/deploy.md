@@ -12,8 +12,10 @@ ships today. Authentik, Postgres, Ingress, and TLS are external. Chart:
 - **Authentik** installed separately: blueprints under `deploy/authentik/`,
   hostnames and Helm OIDC wiring in [deployment-auth.md](./deployment-auth.md)
 
-Agreed hosts: app `https://sms.example.com`, Authentik
-`https://auth.example.com` (slug `sms-gateway`).
+Example hosts: app `https://sms.example.com`, Authentik
+`https://auth.example.com` (slug `sms-gateway`). Both need certificates the
+clients trust. The app host must be **publicly** trusted, because the Android
+app trusts system CAs only. See [deployment-auth.md](./deployment-auth.md#tls-requirements).
 
 ## 2. Build and push the image
 
@@ -85,6 +87,33 @@ first create** from `SMS_APP_PASSWORD`, then bootstraps pg-boss. Runtime API and
 worker pods use `DATABASE_URL` as `sms_app` (RLS). Details:
 [schema.md](./schema.md), [queue.md](./queue.md).
 
+### Database roles
+
+- **Migrator** (`MIGRATE_DATABASE_URL`, migrate Job only): must **own** the
+  `sms` database and have **`CREATEROLE` and `BYPASSRLS`** (or be superuser).
+  `BYPASSRLS` is required because the pre-owner `SECURITY DEFINER` lookups run as
+  this role under `FORCE ROW LEVEL SECURITY`. Without it they return nothing and
+  login breaks (see [schema.md](./schema.md#device-and-pairing-lookups-pre-owner)).
+  `0000_baseline` creates `sms_app` and `migrate.mjs` sets its password. On
+  PostgreSQL 16+ a `CREATEROLE` role gets `ADMIN OPTION` on the roles it creates,
+  which is what allows that `ALTER ROLE`.
+- **Do not pre-create `sms_app`**: its password is set only when the migration
+  creates it.
+- **Never point `DATABASE_URL` at the migrator**: as table owner it bypasses the
+  `FORCE ROW LEVEL SECURITY` policies.
+
+### TLS to Postgres (`sslmode`)
+
+The backend uses `pg` with `pg-connection-string` 2.x, where `sslmode=require`
+means **verify-full**, not libpq's "encrypt, don't verify". Against a server with
+a self-signed or cluster-internal certificate (e.g. CloudNativePG), either:
+
+- add `uselibpqcompat=true` for libpq semantics:
+  `postgres://sms_app:<pw>@<host>:5432/sms?sslmode=require&uselibpqcompat=true`
+  (use this for both the migrator and app URLs if you are not mounting a CA), or
+- verify properly with `sslrootcert=<ca file>` (mount it with the chart's
+  `extraVolumes` / `extraVolumeMounts`).
+
 ### Option A — In-cluster Helm hook Job (recommended)
 
 `backend/Dockerfile` bundles `drizzle/` and `scripts/`, and the chart provides
@@ -101,6 +130,12 @@ kubectl create secret generic sms-gateway-migrate \
 
 Set `migrations.enabled: true` in `my-values.yaml` (Section 5) before running
 `helm upgrade --install`.
+
+**Under ArgoCD** the hook becomes a **PreSync** hook, and PreSync runs *before*
+ordinary resources are applied. If the Secrets are managed in the same
+Application (e.g. as SealedSecrets), a first install deadlocks: the Job waits
+for Secrets that are only created after it finishes. Create the Secrets first,
+in a separate sync, then enable the workloads.
 
 ### Option B — Manual from a laptop
 
@@ -167,22 +202,24 @@ Example override for `sms.example.com` / `auth.example.com` (keys from
 image:
   repository: ghcr.io/sthuck/sms-gateway-backend
   # Optional when installing matching OCI chart version (defaults to Chart appVersion):
-  # tag: "v0.1.0"
+  # tag: "v0.2.2"
 
-imagePullSecrets:
-  - name: ghcr-pull
+# Only if the GHCR packages are private (they are public):
+# imagePullSecrets:
+#   - name: ghcr-pull
 
 config:
   WEB_DIST_DIR: "/app/web-dist" # chart default; set "" to run API-only
   TRUST_PROXY: "10.42.0.0/16" # Ingress controller pod CIDR (or hop count "1")
   DEVICE_ALLOWED_HOSTS: "sms.example.com"
   DEVICE_API_PUBLIC_URL: "https://sms.example.com"
-  INGEST_DEFAULT_PHONE_REGION: "IL" # or your 2-letter region for national senders
+  INGEST_DEFAULT_PHONE_REGION: "US" # or your 2-letter region for national senders
   OIDC_ISSUER_URL: "https://auth.example.com/application/o/sms-gateway/"
   OIDC_CLIENT_ID: "sms-gateway"
   OIDC_REDIRECT_URI: "https://sms.example.com/v1/auth/callback"
   OIDC_SCOPES: "openid profile email"
   OIDC_AUDIENCE: "sms-gateway"
+  OIDC_APPLICATION_SLUG: "sms-gateway"
   REQUIRE_MFA: "true"
   MFA_CLAIMS_MISSING: "deny"
   AUTO_LINK_BY_EMAIL: "false"
@@ -199,7 +236,9 @@ ingress:
   enabled: true
   className: "<your-ingress-class>"
   annotations:
-    cert-manager.io/cluster-issuer: "<your-issuer>"
+    # Must issue a PUBLICLY trusted cert (e.g. Let's Encrypt): the Android app
+    # trusts system CAs only. ACME DNS-01 works for LAN-only hosts.
+    cert-manager.io/cluster-issuer: "<your-public-issuer>"
     # For nginx Ingress, allow max-size 1 MiB SMS batches:
     # nginx.ingress.kubernetes.io/proxy-body-size: "2m"
   hosts:

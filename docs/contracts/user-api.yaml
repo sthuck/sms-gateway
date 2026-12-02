@@ -31,7 +31,7 @@ info:
 
 servers:
   - url: https://sms.example.com
-    description: Homelab production origin (HTTPS)
+    description: Example production origin (HTTPS)
   - url: http://127.0.0.1:8080
     description: Local API
   - url: http://10.0.2.2:8080
