@@ -26,7 +26,7 @@ on:
         default: ""
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 concurrency:
@@ -37,6 +37,9 @@ jobs:
   publish:
     name: Lint, package, and push Helm chart
     runs-on: ubuntu-latest
+    outputs:
+      chart_ref: ${{ steps.meta.outputs.chart_ref }}
+      chart_version: ${{ steps.meta.outputs.chart_version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -161,3 +164,46 @@ jobs:
             echo "helm upgrade --install sms-gateway ${CHART_REF} --version ${CHART_VERSION} -f my-values.yaml -n <ns>"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Serialized with docker/android link-release jobs via shared per-tag group.
+  # cancel-in-progress: false queues; a superseded pending run is cancelled
+  # (not silent success). Script also verify-and-retries so a lost peer section
+  # fails the job instead of staying green.
+  link-release:
+    name: Link chart on GitHub Release
+    needs: publish
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-body-${{ github.event.release.tag_name || github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout upsert script
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: |
+            .github/scripts
+          sparse-checkout-cone-mode: false
+
+      - name: Upsert ghcr-chart section
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          CHART_REF: ${{ needs.publish.outputs.chart_ref }}
+          CHART_VERSION: ${{ needs.publish.outputs.chart_version }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          OWNER_LOWER="$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          # Nested OCI path ghcr.io/<owner>/charts/sms-gateway → pkgs name charts%2Fsms-gateway
+          PKG_URL="https://github.com/${OWNER_LOWER}/${REPO}/pkgs/container/charts%2Fsms-gateway"
+          CONTENT="$(mktemp)"
+          {
+            echo "### Helm chart"
+            echo
+            echo "- Package: ${PKG_URL}"
+            echo "- Install: \`helm install sms-gateway ${CHART_REF} --version ${CHART_VERSION}\`"
+          } > "$CONTENT"
+          .github/scripts/upsert-release-section.sh "$TAG" "ghcr-chart" "$CONTENT"

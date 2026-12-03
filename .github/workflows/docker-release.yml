@@ -21,7 +21,7 @@ on:
         default: ""
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 concurrency:
@@ -36,6 +36,8 @@ jobs:
   publish:
     name: Build and push GHCR image
     runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - name: Validate manual tag input
         if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
@@ -109,3 +111,48 @@ jobs:
               [ -n "$tag" ] && echo "- \`${tag}\`"
             done <<< "$TAGS"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Serialized with helm/android link-release jobs via shared per-tag group.
+  # cancel-in-progress: false queues; a superseded pending run is cancelled
+  # (not silent success). Script also verify-and-retries so a lost peer section
+  # fails the job instead of staying green.
+  link-release:
+    name: Link image on GitHub Release
+    needs: publish
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-body-${{ github.event.release.tag_name || github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      # Workflow file comes from default branch on release events; tag tip may
+      # predate the shared script.
+      - name: Checkout upsert script
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: |
+            .github/scripts
+          sparse-checkout-cone-mode: false
+
+      - name: Upsert ghcr-image section
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          OWNER_LOWER="$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          IMAGE="ghcr.io/${OWNER_LOWER}/sms-gateway-backend"
+          PKG_URL="https://github.com/${OWNER_LOWER}/${REPO}/pkgs/container/sms-gateway-backend"
+          CONTENT="$(mktemp)"
+          {
+            echo "### Container image"
+            echo
+            echo "- Package: ${PKG_URL}"
+            echo "- Pull: \`docker pull ${IMAGE}:${TAG}\`"
+            echo "- Digest: \`${DIGEST}\`"
+          } > "$CONTENT"
+          .github/scripts/upsert-release-section.sh "$TAG" "ghcr-image" "$CONTENT"

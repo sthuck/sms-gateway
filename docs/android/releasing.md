@@ -52,7 +52,22 @@ That push triggers [`.github/workflows/android-release.yml`](../../.github/workf
 4. `apksigner verify` the APK; set `signed=true` only after verify succeeds
    (refuse `*-unsigned.apk`).
 5. Attach `sms-gateway-<version>-prod-release.apk` to a GitHub Release for that
-   tag (generated notes). Nothing is published if verify fails.
+   tag. If the release already exists, the workflow uploads with
+   `gh release upload --clobber` and **does not** rewrite the release body
+   (so Docker / Helm `<!-- ghcr-* -->` sections stay intact). It always
+   upserts an `<!-- android-apk -->` section via
+   [`.github/scripts/upsert-release-section.sh`](../../.github/scripts/upsert-release-section.sh).
+   New releases still get generated notes. Nothing is published if verify fails.
+
+Docker / Helm GHCR publishing on the same tag is separate (`release` /
+`workflow_dispatch` workflows) — see [deploy.md](../deploy.md). Their release
+body sections link the published image and chart; install from the Release
+notes or pull directly:
+
+```bash
+docker pull ghcr.io/sthuck/sms-gateway-backend:v0.2.0
+helm install sms-gateway oci://ghcr.io/sthuck/charts/sms-gateway --version 0.2.0
+```
 
 ## Generate the release keystore
 

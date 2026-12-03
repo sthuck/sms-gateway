@@ -24,6 +24,9 @@ jobs:
   release:
     name: Signed release APK
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      apk_name: ${{ steps.apk.outputs.name }}
     defaults:
       run:
         working-directory: android
@@ -207,6 +210,7 @@ jobs:
             echo "FATAL: refusing to publish — APK was not verified signed." >&2
             exit 1
           fi
+
           NOTES_FILE="$(mktemp)"
           {
             echo "Android prod release **${VERSION_NAME}** (\`versionCode=${VERSION_CODE}\`)."
@@ -217,10 +221,9 @@ jobs:
           } > "$NOTES_FILE"
 
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Upload only — do not overwrite the release body (docker/helm
+            # workflows may have already appended their marker sections).
             gh release upload "$TAG" "$APK_PATH" --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
-              --title "Android ${VERSION_NAME}" \
-              --notes-file "$NOTES_FILE"
           else
             # --generate-notes appends commit changelog after our notes file body.
             gh release create "$TAG" "$APK_PATH" \
@@ -229,3 +232,39 @@ jobs:
               --notes-file "$NOTES_FILE" \
               --generate-notes
           fi
+
+  # Serialized with docker/helm link-release jobs via shared per-tag group.
+  # cancel-in-progress: false queues; a superseded pending run is cancelled
+  # (not silent success). Script also verify-and-retries so a lost peer section
+  # fails the job instead of staying green.
+  link-release:
+    name: Link APK on GitHub Release
+    needs: release
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-body-${{ github.event.release.tag_name || github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout upsert script
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          sparse-checkout: |
+            .github/scripts
+          sparse-checkout-cone-mode: false
+
+      - name: Upsert android-apk section
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+          APK_NAME: ${{ needs.release.outputs.apk_name }}
+        run: |
+          set -euo pipefail
+          CONTENT="$(mktemp)"
+          {
+            echo "### Android APK"
+            echo
+            echo "- Asset: \`${APK_NAME}\` (attached to this release)"
+            echo "- Install / update: [Obtainium](docs/android/obtainium.md) · [Install](docs/android/install.md)"
+          } > "$CONTENT"
+          .github/scripts/upsert-release-section.sh "$TAG" "android-apk" "$CONTENT"
