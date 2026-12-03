@@ -40,13 +40,18 @@ non-prerelease releases). Optional repository variables (Settings → Secrets an
 variables → Actions → Variables) `VITE_APK_DOWNLOAD_URL` and
 `VITE_CSRF_COOKIE_NAME` are passed as Docker build args (both default empty).
 
-On `release` events the workflow also upserts a `<!-- ghcr-image -->` section
-onto the GitHub Release body with the
+On `release` events a dedicated `link-release` job upserts a
+`<!-- ghcr-image -->` section onto the GitHub Release body with the
 [GHCR package link](https://github.com/sthuck/sms-gateway/pkgs/container/sms-gateway-backend),
 `docker pull ghcr.io/sthuck/sms-gateway-backend:<tag>`, and the image digest.
-That section is idempotent and safe to re-run alongside the Helm / Android
-release workflows (shared
-[`.github/scripts/upsert-release-section.sh`](../.github/scripts/upsert-release-section.sh)).
+Docker / Helm / Android `link-release` jobs share one per-tag concurrency group
+(`release-body-<tag>`, `cancel-in-progress: false`) so body edits are
+serialized; the shared
+[`.github/scripts/upsert-release-section.sh`](../.github/scripts/upsert-release-section.sh)
+also re-reads after each edit and retries if its own section or any other
+marker section present before the write is missing (a lost section fails the
+job instead of staying green). A superseded queued `link-release` run is
+cancelled by Actions concurrency, not marked success.
 
 Note: Releases auto-created by `android-release.yml` using `GITHUB_TOKEN` on
 `git push origin v*` do **not** trigger `release: [published]` workflows in

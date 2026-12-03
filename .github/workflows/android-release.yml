@@ -24,6 +24,9 @@ jobs:
   release:
     name: Signed release APK
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      apk_name: ${{ steps.apk.outputs.name }}
     defaults:
       run:
         working-directory: android
@@ -200,7 +203,6 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           APK_PATH: ${{ steps.apk.outputs.path }}
-          APK_NAME: ${{ steps.apk.outputs.name }}
           SIGNED: ${{ steps.apk.outputs.signed }}
         run: |
           set -euo pipefail
@@ -231,6 +233,33 @@ jobs:
               --generate-notes
           fi
 
+  # Serialized with docker/helm link-release jobs via shared per-tag group.
+  # cancel-in-progress: false queues; a superseded pending run is cancelled
+  # (not silent success). Script also verify-and-retries so a lost peer section
+  # fails the job instead of staying green.
+  link-release:
+    name: Link APK on GitHub Release
+    needs: release
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-body-${{ github.event.release.tag_name || github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout upsert script
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          sparse-checkout: |
+            .github/scripts
+          sparse-checkout-cone-mode: false
+
+      - name: Upsert android-apk section
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+          APK_NAME: ${{ needs.release.outputs.apk_name }}
+        run: |
+          set -euo pipefail
           CONTENT="$(mktemp)"
           {
             echo "### Android APK"
