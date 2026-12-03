@@ -200,6 +200,7 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           APK_PATH: ${{ steps.apk.outputs.path }}
+          APK_NAME: ${{ steps.apk.outputs.name }}
           SIGNED: ${{ steps.apk.outputs.signed }}
         run: |
           set -euo pipefail
@@ -207,6 +208,7 @@ jobs:
             echo "FATAL: refusing to publish — APK was not verified signed." >&2
             exit 1
           fi
+
           NOTES_FILE="$(mktemp)"
           {
             echo "Android prod release **${VERSION_NAME}** (\`versionCode=${VERSION_CODE}\`)."
@@ -217,10 +219,9 @@ jobs:
           } > "$NOTES_FILE"
 
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Upload only — do not overwrite the release body (docker/helm
+            # workflows may have already appended their marker sections).
             gh release upload "$TAG" "$APK_PATH" --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
-              --title "Android ${VERSION_NAME}" \
-              --notes-file "$NOTES_FILE"
           else
             # --generate-notes appends commit changelog after our notes file body.
             gh release create "$TAG" "$APK_PATH" \
@@ -229,3 +230,12 @@ jobs:
               --notes-file "$NOTES_FILE" \
               --generate-notes
           fi
+
+          CONTENT="$(mktemp)"
+          {
+            echo "### Android APK"
+            echo
+            echo "- Asset: \`${APK_NAME}\` (attached to this release)"
+            echo "- Install / update: [Obtainium](docs/android/obtainium.md) · [Install](docs/android/install.md)"
+          } > "$CONTENT"
+          .github/scripts/upsert-release-section.sh "$TAG" "android-apk" "$CONTENT"

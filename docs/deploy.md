@@ -40,11 +40,18 @@ non-prerelease releases). Optional repository variables (Settings → Secrets an
 variables → Actions → Variables) `VITE_APK_DOWNLOAD_URL` and
 `VITE_CSRF_COOKIE_NAME` are passed as Docker build args (both default empty).
 
+On `release` events the workflow also upserts a `<!-- ghcr-image -->` section
+onto the GitHub Release body with the
+[GHCR package link](https://github.com/sthuck/sms-gateway/pkgs/container/sms-gateway-backend),
+`docker pull ghcr.io/sthuck/sms-gateway-backend:<tag>`, and the image digest.
+That section is idempotent and safe to re-run alongside the Helm / Android
+release workflows (shared
+[`.github/scripts/upsert-release-section.sh`](../.github/scripts/upsert-release-section.sh)).
+
 Note: Releases auto-created by `android-release.yml` using `GITHUB_TOKEN` on
 `git push origin v*` do **not** trigger `release: [published]` workflows in
 GitHub Actions — publish the Release from the GitHub UI / local `gh`, or run
 **Docker Release** via `workflow_dispatch`.
-
 ### Manual local build & push (fallback)
 
 From the **repo root**:
@@ -192,11 +199,29 @@ Publishing a GitHub Release also packages and pushes the Helm chart to GHCR via
 [`.github/workflows/helm-release.yml`](../.github/workflows/helm-release.yml) as
 `oci://ghcr.io/sthuck/charts/sms-gateway` (with `--version <tag-without-v>` and
 `--app-version <tag>`, matching the published container image tag so `image.tag`
-can stay `""`).
+can stay `""`). On `release` events the workflow upserts a `<!-- ghcr-chart -->`
+section on the GitHub Release body with the package link and:
+
+```bash
+helm install sms-gateway oci://ghcr.io/sthuck/charts/sms-gateway --version <chart-version>
+```
+
+### GHCR package ↔ repo linking
+
+`deploy/helm/sms-gateway/Chart.yaml` sets `sources` and
+`annotations.org.opencontainers.image.source` to
+`https://github.com/sthuck/sms-gateway`. Helm **v3.12+** (this repo pins
+**v3.16.3** in CI) maps those into OCI manifest annotations on `helm push`,
+which GHCR uses to attach the chart package to this repository’s Packages
+sidebar. The backend image workflow sets the same source via
+`docker/metadata-action` labels.
+
+If an already-published package stays unlinked (common for the first push
+before annotations existed), do a one-time manual connect: open the package on
+GHCR → Package settings → **Connect repository** → choose `sthuck/sms-gateway`.
 
 Example override for `sms.example.com` / `auth.example.com` (keys from
 `values.yaml`; also in [deployment-auth.md](./deployment-auth.md)):
-
 ```yaml
 # my-values.yaml
 image:
@@ -301,10 +326,13 @@ Four GitHub Actions secrets (see [android/releasing.md](./android/releasing.md))
 | `ANDROID_KEY_PASSWORD` | Key password |
 
 Push a `v*` tag (`vMAJOR.MINOR.PATCH`). `.github/workflows/android-release.yml`
-builds a signed prod APK and attaches it to a GitHub Release. Install/update
-via Obtainium: [android/obtainium.md](./android/obtainium.md),
-[android/install.md](./android/install.md).
-
+builds a signed prod APK and attaches it to a GitHub Release (upload
+`--clobber` if the release already exists; it upserts an `<!-- android-apk -->`
+release-body section and does **not** overwrite notes written by the Docker /
+Helm workflows). Install/update via Obtainium:
+[android/obtainium.md](./android/obtainium.md),
+[android/install.md](./android/install.md). See
+[android/releasing.md](./android/releasing.md).
 For device signing Host checks and accurate rate-limit/audit IPs in
 production, set `config.DEVICE_ALLOWED_HOSTS`, `config.DEVICE_API_PUBLIC_URL`,
 and `config.TRUST_PROXY` in your Helm values (shown in Section 5).

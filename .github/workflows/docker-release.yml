@@ -21,7 +21,7 @@ on:
         default: ""
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 concurrency:
@@ -109,3 +109,38 @@ jobs:
               [ -n "$tag" ] && echo "- \`${tag}\`"
             done <<< "$TAGS"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Workflow file comes from default branch on release events, but the build
+      # checkout is the tag tip (which may predate the shared script).
+      - name: Fetch release upsert script
+        if: github.event_name == 'release'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: |
+            .github/scripts
+          sparse-checkout-cone-mode: false
+          path: .release-tools
+
+      - name: Link image on GitHub Release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          OWNER_LOWER="$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          IMAGE="ghcr.io/${OWNER_LOWER}/sms-gateway-backend"
+          PKG_URL="https://github.com/${OWNER_LOWER}/${REPO}/pkgs/container/sms-gateway-backend"
+          CONTENT="$(mktemp)"
+          {
+            echo "### Container image"
+            echo
+            echo "- Package: ${PKG_URL}"
+            echo "- Pull: \`docker pull ${IMAGE}:${TAG}\`"
+            echo "- Digest: \`${DIGEST}\`"
+          } > "$CONTENT"
+          .release-tools/.github/scripts/upsert-release-section.sh "$TAG" "ghcr-image" "$CONTENT"

@@ -26,7 +26,7 @@ on:
         default: ""
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 concurrency:
@@ -161,3 +161,38 @@ jobs:
             echo "helm upgrade --install sms-gateway ${CHART_REF} --version ${CHART_VERSION} -f my-values.yaml -n <ns>"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Workflow file comes from default branch on release events, but the build
+      # checkout is the tag tip (which may predate the shared script).
+      - name: Fetch release upsert script
+        if: github.event_name == 'release'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: |
+            .github/scripts
+          sparse-checkout-cone-mode: false
+          path: .release-tools
+
+      - name: Link chart on GitHub Release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          CHART_REF: ${{ steps.meta.outputs.chart_ref }}
+          CHART_VERSION: ${{ steps.meta.outputs.chart_version }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          OWNER_LOWER="$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          # Nested OCI path ghcr.io/<owner>/charts/sms-gateway → pkgs name charts%2Fsms-gateway
+          PKG_URL="https://github.com/${OWNER_LOWER}/${REPO}/pkgs/container/charts%2Fsms-gateway"
+          CONTENT="$(mktemp)"
+          {
+            echo "### Helm chart"
+            echo
+            echo "- Package: ${PKG_URL}"
+            echo "- Install: \`helm install sms-gateway ${CHART_REF} --version ${CHART_VERSION}\`"
+          } > "$CONTENT"
+          .release-tools/.github/scripts/upsert-release-section.sh "$TAG" "ghcr-chart" "$CONTENT"
