@@ -265,6 +265,16 @@ Recorded from the Code Reviewer while on the STH-47 keepalive branch. Not fixed 
 | 2026-11-19 | Web | root `README.md` Status section | minor | Status section is stale. | Update to match current shipped surface. |
 | 2026-11-19 | Web | Web auth/pairing tests | minor | No coverage for a missing CSRF cookie, a 403 `csrf_rejected`, a 204 logout, or the components (`AuthContext`, `LoginPage`, `PairingPage`). | Add them. |
 
+## 2026-12-08 — logger redaction PR #2 (STH-63 / STH-77)
+
+| Date | Area | Location | Severity | Description | Suggestion |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-08 | Backend | `queue-pgboss/register.ts` (~75) | medium | `registerOwnerHandler` logs `{ err }` when `parseQueueEvent` fails. A Zod v3 `ZodError.message` can include `"received": <value>`, so a hostile `type` (or other field) may echo into logs. | In the err serializer, replace `ZodError` messages with a code+path summary (no `received`). Add a log-capture test. |
+| 2026-12-08 | Backend | `queue-pgboss/register.ts` DLQ observer | medium | After dropping raw `job.data`, the DLQ observer still logs `data.type` / `data.owner_id` as any string without validating them. | Only log `type` if it is in `EVENT_NAMES`, and `owner_id` only if it is a UUID. |
+| 2026-12-08 | Backend | `test/logger-routes.test.ts` OIDC callback | minor | The OIDC callback redaction test accepts status 302, 400, or 500, so it can pass on a rejected callback path. | Pin the expected status to 302 (successful stubbed completeLogin). |
+| 2026-12-08 | Backend | `test/logger-routes.test.ts` OIDC stub | minor | Stub `sessionId` / `csrfToken` values (`session-should-not-log`, `csrf-should-not-log`) are never asserted absent from captured logs. | Add them to `assertNeverLogged`. |
+| 2026-12-08 | Backend | `worker.ts` startup failure | minor | `main().catch` uses `console.error(err)`, which bypasses pino redaction/serializers. | Log via `createLogger("error").error({ err }, …)` instead. |
+
 ## 2026-11-19 — PAT expiry / tokens UI (PR #43)
 
 | Date | Area | Location | Severity | Description | Suggestion |
