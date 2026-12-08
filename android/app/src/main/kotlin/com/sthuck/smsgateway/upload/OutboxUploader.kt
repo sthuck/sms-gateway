@@ -39,8 +39,9 @@ sealed class UploadPassResult {
  * even when the outbox is empty (STH-18).
  *
  * Request-level parking is reserved for explicit non-retryable 4xx problem
- * codes. Missing/unparsable bodies, 5xx/408/429, and `invalid_signature`
- * never park the batch and never wipe pairing (STH-18 / STH-49).
+ * codes (including `invalid_signature` — do not blind-retry; STH-67).
+ * Missing/unparsable bodies and 5xx/408/429 never park. Revoke/unknown wipe
+ * pairing; `invalid_signature` keeps credentials (STH-18 / STH-49).
  */
 @Singleton
 class OutboxUploader @Inject constructor(
@@ -221,10 +222,14 @@ class OutboxUploader @Inject constructor(
                 return UploadPassResult.StopForRePair(code)
             }
             ProblemCodes.INVALID_SIGNATURE -> {
-                // Keep pairing and rows pending; back off so a sticky bad
-                // signature cannot hot-loop the worker (STH-18 follow-up).
-                scheduleRetry(rows, nowEpochMs, code)
-                return UploadPassResult.RetryLater(code)
+                // Spec: do not blind-retry. Park for the status-screen
+                // "Retry parked messages" path; keep pairing (STH-67).
+                checkNotNull(problem)
+                val detail = problem.detail ?: problem.title ?: "signature rejected"
+                for (row in rows) {
+                    dao.park(row.deviceMsgId, "$code: $detail", nowEpochMs)
+                }
+                return UploadPassResult.MorePending
             }
             ProblemCodes.INVALID_TIMESTAMP, ProblemCodes.REPLAY_DETECTED -> {
                 scheduleRetry(rows, nowEpochMs, code, delayMs = 0L)
@@ -244,7 +249,7 @@ class OutboxUploader @Inject constructor(
                 return tryUploadSubset(first.rows, nowEpochMs)
             }
             ProblemCodes.RATE_LIMITED -> {
-                val delay = retryAfterDelayMs(e, nowEpochMs)
+                val delay = rateLimitedDelayMs(e, nowEpochMs)
                     ?: backoffMs(rows.first().attemptCount)
                 scheduleRetry(rows, nowEpochMs, code, delayMs = delay)
                 return UploadPassResult.RetryLater(code)
@@ -380,12 +385,40 @@ class OutboxUploader @Inject constructor(
             nowEpochMs: Long = System.currentTimeMillis(),
         ): Long? {
             val raw = e.response()?.headers()?.get("Retry-After")?.trim().orEmpty()
+            return parseRetryAfterRaw(raw, nowEpochMs)
+        }
+
+        /**
+         * `RateLimit-Reset` is delta-seconds until the window resets
+         * (`device-api.yaml` / `semantics.md`). Not an absolute epoch.
+         */
+        fun rateLimitResetDelayMs(e: HttpException): Long? {
+            val raw = e.response()?.headers()?.get("RateLimit-Reset")?.trim().orEmpty()
+            return parseRateLimitResetRaw(raw)
+        }
+
+        /**
+         * 429 delay order (STH-67 / semantics): `Retry-After`, then
+         * `RateLimit-Reset`, else null so the caller uses exponential backoff.
+         */
+        fun rateLimitedDelayMs(
+            e: HttpException,
+            nowEpochMs: Long = System.currentTimeMillis(),
+        ): Long? = retryAfterDelayMs(e, nowEpochMs) ?: rateLimitResetDelayMs(e)
+
+        fun parseRetryAfterRaw(raw: String, nowEpochMs: Long): Long? {
             if (raw.isEmpty()) return null
             raw.toLongOrNull()?.let { return it.coerceAtLeast(0L) * 1000L }
             return runCatching {
                 val instant = Instant.from(DateTimeFormatter.RFC_1123_DATE_TIME.parse(raw))
                 (instant.toEpochMilli() - nowEpochMs).coerceAtLeast(0L)
             }.getOrNull()
+        }
+
+        fun parseRateLimitResetRaw(raw: String): Long? {
+            if (raw.isEmpty()) return null
+            val seconds = raw.toLongOrNull() ?: return null
+            return seconds.coerceAtLeast(0L) * 1000L
         }
 
         /** Full-jitter exponential backoff from 15s, capped at 15m (contract). */
