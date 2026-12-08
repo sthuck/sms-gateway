@@ -7,7 +7,13 @@ export type {
   PairingCodeRecord,
   RateLimitDecision,
 } from "./types.js";
-export { DeviceError, type DeviceErrorCode } from "./errors.js";
+export {
+  encodeDeviceCursor,
+  decodeDeviceCursor,
+  type DeviceCursor,
+  type DeviceCursorParseResult,
+} from "./cursor.js";
+export { DeviceError, type DeviceErrorCode, type DeviceFieldError } from "./errors.js";
 export {
   buildCanonicalString,
   isTimestampInWindow,

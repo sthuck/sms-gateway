@@ -1,3 +1,4 @@
+import type { DeviceCursor } from "../../domain/device/cursor.js";
 import type {
   DeviceAuthRecord,
   DeviceListItem,
@@ -5,6 +6,12 @@ import type {
   DeviceInfo,
   PairedDevice,
 } from "../../domain/device/types.js";
+
+export type DeviceListInput = {
+  ownerId: string;
+  limit: number;
+  cursor?: DeviceCursor;
+};
 
 /**
  * Device persistence for auth and management.
@@ -32,8 +39,11 @@ export type DeviceAuthRepository = {
 
   findMe(ownerId: string, deviceId: string): Promise<DeviceMe | null>;
 
-  /** Owner's devices, newest first. */
-  list(ownerId: string, limit: number): Promise<DeviceListItem[]>;
+  /**
+   * Owner's devices, newest first (`created_at DESC, id DESC`).
+   * Callers that paginate should request `limit + 1` to detect a next page.
+   */
+  list(input: DeviceListInput): Promise<DeviceListItem[]>;
 
   /**
    * Rename under RLS. Returns `null` when missing / other owner.

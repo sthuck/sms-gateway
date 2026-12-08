@@ -4,6 +4,8 @@ import { ApiError } from "../api/client";
 import type { DeviceList, PairingCodeResponse } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { config } from "../config";
+import { fetchAllDevices } from "../devices/fetch-all";
+import { devicesListPath } from "../devices/query";
 import {
   deviceIdSet,
   initialPairingState,
@@ -47,7 +49,8 @@ export function PairingPage() {
     pollRef.current = setInterval(() => {
       void (async () => {
         try {
-          const list = await api.get<DeviceList>("/v1/devices?limit=100");
+          // Newest-first: a just-paired device is always on the first page.
+          const list = await api.get<DeviceList>(devicesListPath({ limit: 50 }));
           dispatch({ type: "DEVICES", devices: list.devices });
         } catch (err) {
           if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
@@ -67,8 +70,8 @@ export function PairingPage() {
     clearTimers();
     dispatch({ type: "REQUEST" });
     try {
-      const list = await api.get<DeviceList>("/v1/devices?limit=100");
-      const known = deviceIdSet(list.devices);
+      const knownDevices = await fetchAllDevices(api);
+      const known = deviceIdSet(knownDevices);
       const issued = await api.post<PairingCodeResponse>("/v1/pairing-codes");
       dispatch({ type: "ISSUED", response: issued, knownDeviceIds: known });
       setNow(Date.now());

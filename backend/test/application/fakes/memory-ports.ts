@@ -360,24 +360,37 @@ export class MemoryDeviceAuthRepository implements DeviceAuthRepository {
     };
   }
 
-  async list(ownerId: string, limit: number): Promise<DeviceListItem[]> {
+  async list(input: {
+    ownerId: string;
+    limit: number;
+    cursor?: { createdAt: Date; id: string };
+  }): Promise<DeviceListItem[]> {
     maybeFault(this.fault, "memory device list failed");
-    return [...this.byId.values()]
-      .filter((r) => r.ownerId === ownerId)
+    let rows = [...this.byId.values()]
+      .filter((r) => r.ownerId === input.ownerId)
       .sort((a, b) => {
         const t = b.createdAt.getTime() - a.createdAt.getTime();
         if (t !== 0) return t;
         return b.deviceId < a.deviceId ? -1 : b.deviceId > a.deviceId ? 1 : 0;
-      })
-      .slice(0, limit)
-      .map((r) => ({
-        id: r.deviceId,
-        name: r.name,
-        status: r.status,
-        createdAt: r.createdAt,
-        lastSeenAt: r.lastSeenAt,
-        revokedAt: r.credentialRevokedAt,
-      }));
+      });
+
+    if (input.cursor) {
+      rows = rows.filter((r) => {
+        const t = r.createdAt.getTime() - input.cursor!.createdAt.getTime();
+        if (t < 0) return true;
+        if (t > 0) return false;
+        return r.deviceId < input.cursor!.id;
+      });
+    }
+
+    return rows.slice(0, input.limit).map((r) => ({
+      id: r.deviceId,
+      name: r.name,
+      status: r.status,
+      createdAt: r.createdAt,
+      lastSeenAt: r.lastSeenAt,
+      revokedAt: r.credentialRevokedAt,
+    }));
   }
 
   async rename(ownerId: string, deviceId: string, name: string): Promise<DeviceListItem | null> {

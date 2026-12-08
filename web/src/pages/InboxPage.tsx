@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../api/client";
-import type { DeviceList, OwnerMessage, OwnerMessageList } from "../api/types";
+import type { OwnerDevice, OwnerMessage, OwnerMessageList } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
+import { fetchAllDevices } from "../devices/fetch-all";
 import { inboxPaginationAction } from "../inbox/pagination";
 import { datetimeLocalToIso, messagesListPath } from "../inbox/query";
 
@@ -28,7 +29,7 @@ export function InboxPage() {
   const { api } = useAuth();
   const [filters, setFilters] = useState<Filters>(emptyFilters);
   const [applied, setApplied] = useState<Filters>(emptyFilters);
-  const [devices, setDevices] = useState<DeviceList["devices"]>([]);
+  const [devices, setDevices] = useState<OwnerDevice[]>([]);
   const [messages, setMessages] = useState<OwnerMessage[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [lastPageCount, setLastPageCount] = useState(0);
@@ -39,8 +40,7 @@ export function InboxPage() {
   useEffect(() => {
     void (async () => {
       try {
-        const list = await api.get<DeviceList>("/v1/devices?limit=100");
-        setDevices(list.devices);
+        setDevices(await fetchAllDevices(api));
       } catch {
         // Device filter is optional if this fails.
       }

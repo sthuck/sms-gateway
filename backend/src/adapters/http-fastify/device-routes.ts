@@ -191,15 +191,21 @@ export async function deviceRoutes(app: FastifyInstance): Promise<void> {
     if (!parsedQuery.success) {
       return sendInvalidQuery(reply, "/v1/devices", parsedQuery);
     }
-    const listInput: { ownerId: string; limit?: number } = { ownerId: request.ownerId! };
+    const listInput: { ownerId: string; limit?: number; cursor?: string } = {
+      ownerId: request.ownerId!,
+    };
     if (parsedQuery.data.limit !== undefined) {
       listInput.limit = Number(parsedQuery.data.limit);
+    }
+    if (parsedQuery.data.cursor !== undefined) {
+      listInput.cursor = parsedQuery.data.cursor;
     }
 
     try {
       const result = await list.execute(listInput);
       return reply.status(200).send({
         devices: result.devices.map(toOwnerDeviceDto),
+        next_cursor: result.nextCursor,
         limit: result.limit,
       });
     } catch (err) {

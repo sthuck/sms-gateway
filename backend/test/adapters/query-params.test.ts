@@ -51,11 +51,18 @@ describe("owner list query schemas", () => {
     }
   });
 
-  it("rejects repeated device list limit", () => {
-    const parsed = listDevicesQuerySchema.safeParse({ limit: ["1", "2"] });
-    expect(parsed.success).toBe(false);
-    if (!parsed.success) {
-      expect(parsed.error.issues.some((i) => i.path[0] === "limit")).toBe(true);
+  it("rejects repeated device list limit or cursor", () => {
+    for (const key of ["limit", "cursor"] as const) {
+      const parsed = listDevicesQuerySchema.safeParse({ [key]: ["a", "b"] });
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.issues.some((i) => i.path[0] === key)).toBe(true);
+      }
     }
+  });
+
+  it("accepts single-valued device list cursor", () => {
+    const parsed = listDevicesQuerySchema.safeParse({ limit: "10", cursor: "abc" });
+    expect(parsed.success).toBe(true);
   });
 });

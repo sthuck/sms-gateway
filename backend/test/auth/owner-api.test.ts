@@ -169,11 +169,14 @@ describe.skipIf(!migratorOk)("owner messages + devices API (STH-21)", () => {
     };
   }
 
-  async function seedDevice(ownerId: string, name: string): Promise<string> {
+  async function seedDevice(ownerId: string, name: string, createdAt?: Date): Promise<string> {
     const row = await admin.query<{ id: string }>(
-      `INSERT INTO devices (owner_id, name, platform_info, status)
-       VALUES ($1, $2, '{}'::jsonb, 'active') RETURNING id`,
-      [ownerId, name],
+      createdAt
+        ? `INSERT INTO devices (owner_id, name, platform_info, status, created_at)
+           VALUES ($1, $2, '{}'::jsonb, 'active', $3) RETURNING id`
+        : `INSERT INTO devices (owner_id, name, platform_info, status)
+           VALUES ($1, $2, '{}'::jsonb, 'active') RETURNING id`,
+      createdAt ? [ownerId, name, createdAt.toISOString()] : [ownerId, name],
     );
     const deviceId = row.rows[0]!.id;
     await admin.query(
@@ -284,6 +287,112 @@ describe.skipIf(!migratorOk)("owner messages + devices API (STH-21)", () => {
     const seen = [...p1.messages, ...p2.messages, ...p3.messages].map((m) => m.id);
     expect(new Set(seen).size).toBe(6);
     expect([...seen].sort()).toEqual([...originalIds].sort());
+  });
+
+  it("GET /v1/devices cursor pagination + invalid cursor 400 + cross-owner isolation", async () => {
+    await admin.query(`DELETE FROM device_credentials WHERE owner_id = ANY($1::uuid[])`, [
+      [aliceId, bobId],
+    ]);
+    await admin.query(`DELETE FROM devices WHERE owner_id = ANY($1::uuid[])`, [[aliceId, bobId]]);
+
+    const aliceIds: string[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      aliceIds.push(
+        await seedDevice(aliceId, `Alice-${i}`, new Date(Date.UTC(2026, 4, 1, 0, 0, i))),
+      );
+    }
+    const bobDevice = await seedDevice(bobId, "Bob-only", new Date(Date.UTC(2026, 4, 1, 0, 0, 99)));
+
+    const page1 = await app.inject({
+      method: "GET",
+      url: "/v1/devices?limit=2",
+      cookies: { sms_session: aliceSession },
+    });
+    const p1 = expectOpenApiResponse(userApi, "/v1/devices", "get", page1, {
+      status: 200,
+      contentType: "application/json",
+    }) as {
+      devices: Array<{ id: string; name: string }>;
+      next_cursor: string | null;
+      limit: number;
+    };
+    expect(p1.limit).toBe(2);
+    expect(p1.devices.map((d) => d.name)).toEqual(["Alice-4", "Alice-3"]);
+    expect(p1.next_cursor).toBeTruthy();
+    expect(p1.devices.map((d) => d.id)).not.toContain(bobDevice);
+
+    const page2 = await app.inject({
+      method: "GET",
+      url: `/v1/devices?limit=2&cursor=${encodeURIComponent(p1.next_cursor!)}`,
+      cookies: { sms_session: aliceSession },
+    });
+    const p2 = expectOpenApiResponse(userApi, "/v1/devices", "get", page2, {
+      status: 200,
+      contentType: "application/json",
+    }) as {
+      devices: Array<{ id: string; name: string }>;
+      next_cursor: string | null;
+    };
+    expect(p2.devices.map((d) => d.name)).toEqual(["Alice-2", "Alice-1"]);
+
+    const page3 = await app.inject({
+      method: "GET",
+      url: `/v1/devices?limit=2&cursor=${encodeURIComponent(p2.next_cursor!)}`,
+      cookies: { sms_session: aliceSession },
+    });
+    const p3 = expectOpenApiResponse(userApi, "/v1/devices", "get", page3, {
+      status: 200,
+      contentType: "application/json",
+    }) as {
+      devices: Array<{ id: string; name: string }>;
+      next_cursor: string | null;
+    };
+    expect(p3.devices.map((d) => d.name)).toEqual(["Alice-0"]);
+    expect(p3.next_cursor).toBeNull();
+
+    const seen = [...p1.devices, ...p2.devices, ...p3.devices].map((d) => d.id);
+    expect(new Set(seen).size).toBe(5);
+    expect([...seen].sort()).toEqual([...aliceIds].sort());
+
+    const bad = await app.inject({
+      method: "GET",
+      url: "/v1/devices?cursor=not-a-cursor",
+      cookies: { sms_session: aliceSession },
+    });
+    const badBody = expectAuthProblem(userApi, "/v1/devices", "get", bad, 400) as {
+      code: string;
+      errors?: Array<{ path: string }>;
+    };
+    expect(badBody.code).toBe("invalid_request");
+    expect(badBody.errors?.some((e) => e.path === "cursor")).toBe(true);
+
+    const bobList = await app.inject({
+      method: "GET",
+      url: "/v1/devices?limit=50",
+      headers: { authorization: `Bearer ${bobBearer}` },
+    });
+    const bobDevices = expectOpenApiResponse(userApi, "/v1/devices", "get", bobList, {
+      status: 200,
+      contentType: "application/json",
+    }) as { devices: Array<{ id: string }>; next_cursor: string | null };
+    expect(bobDevices.devices.map((d) => d.id)).toEqual([bobDevice]);
+    expect(bobDevices.next_cursor).toBeNull();
+    expect(bobDevices.devices.map((d) => d.id)).not.toEqual(expect.arrayContaining(aliceIds));
+
+    const foreignCursor = Buffer.from(
+      `${new Date(Date.UTC(2026, 4, 1, 0, 0, 99)).toISOString()}_${bobDevice}`,
+      "utf8",
+    ).toString("base64url");
+    const cross = await app.inject({
+      method: "GET",
+      url: `/v1/devices?limit=50&cursor=${encodeURIComponent(foreignCursor)}`,
+      cookies: { sms_session: aliceSession },
+    });
+    const crossBody = expectOpenApiResponse(userApi, "/v1/devices", "get", cross, {
+      status: 200,
+      contentType: "application/json",
+    }) as { devices: Array<{ id: string }> };
+    expect(crossBody.devices.map((d) => d.id)).not.toContain(bobDevice);
   });
 
   it("RLS: owner B cannot read/delete messages or rename/revoke devices (404)", async () => {
@@ -490,5 +599,12 @@ describe.skipIf(!migratorOk)("owner messages + devices API (STH-21)", () => {
       cookies: { sms_session: aliceSession },
     });
     expectAuthProblem(userApi, "/v1/devices", "get", repeatedDevice, 400);
+
+    const repeatedCursor = await app.inject({
+      method: "GET",
+      url: "/v1/devices?cursor=a&cursor=b",
+      cookies: { sms_session: aliceSession },
+    });
+    expectAuthProblem(userApi, "/v1/devices", "get", repeatedCursor, 400);
   });
 });

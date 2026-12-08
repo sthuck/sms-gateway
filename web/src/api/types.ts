@@ -47,6 +47,7 @@ export type OwnerDevice = {
 
 export type DeviceList = {
   devices: OwnerDevice[];
+  next_cursor: string | null;
   limit: number;
 };
 

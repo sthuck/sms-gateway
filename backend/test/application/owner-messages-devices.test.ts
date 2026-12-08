@@ -10,6 +10,7 @@ import {
   RenameDevice,
   RevokeDevice,
 } from "../../src/application/use-cases/index.js";
+import { encodeDeviceCursor } from "../../src/domain/device/cursor.js";
 import { DeviceError } from "../../src/domain/device/errors.js";
 import { MessageError } from "../../src/domain/message/errors.js";
 import {
@@ -234,6 +235,7 @@ describe("ListDevices / RenameDevice", () => {
     const listed = await list.execute({ ownerId: OWNER });
     expect(listed.devices).toHaveLength(1);
     expect(listed.devices[0]?.name).toBe("Pixel");
+    expect(listed.nextCursor).toBeNull();
 
     const rename = new RenameDevice({ devices });
     const updated = await rename.execute({ ownerId: OWNER, deviceId: DEVICE, name: "Kitchen" });
@@ -247,5 +249,96 @@ describe("ListDevices / RenameDevice", () => {
     await expect(
       revoke.execute({ ownerId: OTHER, deviceId: DEVICE, clientIp: "127.0.0.1" }),
     ).rejects.toMatchObject({ code: "not_found", status: 404 });
+  });
+
+  it("paginates with opaque cursor without duplicates or gaps", async () => {
+    const devices = new MemoryDeviceAuthRepository();
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      const id = `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`;
+      ids.push(id);
+      devices.seed({
+        deviceId: id,
+        ownerId: OWNER,
+        status: "active",
+        publicKey: "pk",
+        credentialRevokedAt: null,
+        name: `Phone-${i}`,
+        createdAt: new Date(Date.UTC(2026, 0, 1, 12, 0, i)),
+        lastSeenAt: null,
+      });
+    }
+
+    const list = new ListDevices({ devices });
+    const page1 = await list.execute({ ownerId: OWNER, limit: 2 });
+    expect(page1.devices.map((d) => d.name)).toEqual(["Phone-4", "Phone-3"]);
+    expect(page1.nextCursor).toBeTruthy();
+
+    const page2 = await list.execute({
+      ownerId: OWNER,
+      limit: 2,
+      cursor: page1.nextCursor!,
+    });
+    expect(page2.devices.map((d) => d.name)).toEqual(["Phone-2", "Phone-1"]);
+    expect(page2.nextCursor).toBeTruthy();
+
+    const page3 = await list.execute({
+      ownerId: OWNER,
+      limit: 2,
+      cursor: page2.nextCursor!,
+    });
+    expect(page3.devices.map((d) => d.name)).toEqual(["Phone-0"]);
+    expect(page3.nextCursor).toBeNull();
+
+    const allIds = [...page1.devices, ...page2.devices, ...page3.devices].map((d) => d.id);
+    expect(new Set(allIds).size).toBe(5);
+    expect([...allIds].sort()).toEqual([...ids].sort());
+  });
+
+  it("rejects malformed cursor and oversize limit with invalid_request", async () => {
+    const list = new ListDevices({ devices: new MemoryDeviceAuthRepository() });
+    await expect(list.execute({ ownerId: OWNER, cursor: "not-a-cursor" })).rejects.toMatchObject({
+      code: "invalid_request",
+      status: 400,
+      errors: [{ path: "cursor" }],
+    });
+    await expect(list.execute({ ownerId: OWNER, limit: 201 })).rejects.toMatchObject({
+      code: "invalid_request",
+      status: 400,
+      errors: [{ path: "limit" }],
+    });
+  });
+
+  it("cross-owner cursor never returns another owner's devices", async () => {
+    const devices = new MemoryDeviceAuthRepository();
+    const otherId = "00000000-0000-4000-8000-0000000000d2";
+    const mineOlder = new Date(Date.UTC(2026, 0, 1, 12, 0, 0));
+    const theirsNewer = new Date(Date.UTC(2026, 0, 1, 12, 0, 1));
+    devices.seed({
+      deviceId: DEVICE,
+      ownerId: OWNER,
+      status: "active",
+      publicKey: "pk",
+      credentialRevokedAt: null,
+      name: "Mine",
+      createdAt: mineOlder,
+      lastSeenAt: null,
+    });
+    devices.seed({
+      deviceId: otherId,
+      ownerId: OTHER,
+      status: "active",
+      publicKey: "pk",
+      credentialRevokedAt: null,
+      name: "Theirs",
+      createdAt: theirsNewer,
+      lastSeenAt: null,
+    });
+
+    const list = new ListDevices({ devices });
+    const foreignCursor = encodeDeviceCursor({ createdAt: theirsNewer, id: otherId });
+    const page = await list.execute({ ownerId: OWNER, limit: 10, cursor: foreignCursor });
+    expect(page.devices.map((d) => d.id)).not.toContain(otherId);
+    expect(page.devices.every((d) => d.name === "Mine")).toBe(true);
   });
 });
