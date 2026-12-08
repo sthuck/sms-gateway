@@ -74,7 +74,7 @@ export class ListDevices {
       let nextCursor: string | null = null;
       if (hasMore && page.length > 0) {
         const last = page[page.length - 1]!;
-        nextCursor = encodeDeviceCursor({ createdAt: last.createdAt, id: last.id });
+        nextCursor = encodeDeviceCursor({ t: last.createdAtUs, id: last.id });
       }
 
       return { devices: page, nextCursor, limit };

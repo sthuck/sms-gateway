@@ -18,7 +18,7 @@ import { DeviceError } from "../../domain/device/errors.js";
 import { InfrastructureError, isInfrastructureError } from "../../domain/errors.js";
 import type { DeviceAuthConfig } from "../device-crypto/config.js";
 import { withOwner } from "../db-postgres/with-owner.js";
-import { buildProblem, sendProblem, type ProblemCode } from "./problems.js";
+import { sendProblem, type ProblemCode } from "./problems.js";
 
 export type DeviceRequestContext = {
   deviceId: string;
@@ -147,15 +147,12 @@ export function mapDeviceError(reply: FastifyReply, request: FastifyRequest, err
     instance: string;
     server_time?: number;
     retryable?: boolean;
+    errors?: NonNullable<DeviceError["errors"]>;
   } = { instance: requestPath(request) };
   if (err.serverTime !== undefined) opts.server_time = err.serverTime;
   if (err.retryable) opts.retryable = true;
-  const problem = buildProblem(err.code as ProblemCode, err.status, err.message, opts);
-  const body = err.errors && err.errors.length > 0 ? { ...problem, errors: err.errors } : problem;
-  reply
-    .status(err.status)
-    .header("content-type", "application/problem+json; charset=utf-8")
-    .send(body);
+  if (err.errors && err.errors.length > 0) opts.errors = err.errors;
+  sendProblem(reply, err.code as ProblemCode, err.status, err.message, opts);
 }
 function bindDevice(request: FastifyRequest, pool: Pool, device: DeviceRequestContext): void {
   request.device = device;

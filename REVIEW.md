@@ -296,6 +296,14 @@ Recorded from the Code Reviewer while on the STH-47 keepalive branch. Not fixed 
 | 2026-12-08 | CI | APK section harness / CI coverage | minor | The APK section shell harness does not cover the `gh` release-asset lookup path and is not run in CI. | Extend the harness for the lookup path and wire it into a CI job. |
 | 2026-12-08 | CI | `ANDROID_KEY_ALIAS` secret vs variable | minor | Treating `ANDROID_KEY_ALIAS` as a secret masks the alias in logs (`build.gradle.kts` ~102), which hides a useful non-secret diagnostic. | Prefer a repo variable for the alias; keep keystore passwords/keys as secrets. |
 
+## 2026-12-08 — devices cursor pagination PR #5 (STH-59) deferred
+
+| Date | Area | Location | Severity | Description | Suggestion |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-08 | Backend | `drizzle/0000_baseline.sql` ~230 (`idx_devices_owner`) | medium | Devices list keyset is `created_at DESC, id DESC` but the only devices index is `(owner_id)`. Large owners may sort/filter without a matching index. | Add `(owner_id, created_at DESC, id DESC)` (or equivalent) when device counts warrant it. |
+| 2026-12-08 | Backend | `DEFAULT_DEVICE_LIST_LIMIT` | medium | Default device page size dropped from 100 to 50 with cursor pagination. Clients that assumed a single unbounded/100 page may need more round-trips. | Document; raise default only if product wants fewer pages. |
+| 2026-12-08 | Web | `DevicesPage.tsx` Load more (~23) | medium | Append on Load more does not dedupe by device id, so a overlapping page (or a buggy cursor) can show duplicates. | Dedupe by id when appending, or replace from a keyed map. |
+
 ## 2026-11-19 — PAT expiry / tokens UI (PR #43)
 
 | Date | Area | Location | Severity | Description | Suggestion |

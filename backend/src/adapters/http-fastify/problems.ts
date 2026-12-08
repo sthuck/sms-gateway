@@ -65,11 +65,17 @@ const DEFAULT_RETRYABLE: Partial<Record<ProblemCode, boolean>> = {
   service_unavailable: true,
 };
 
+export type ProblemFieldError = {
+  path: string;
+  message: string;
+};
+
 export type SendProblemOptions = {
   retryable?: boolean;
   instance?: string;
   server_time?: number;
   headers?: Record<string, string | number>;
+  errors?: ProblemFieldError[];
 };
 
 export function problemType(code: ProblemCode): string {
@@ -114,7 +120,9 @@ export function sendProblem(
     void reply.header("Date", new Date(serverTime * 1000).toUTCString());
     options = { ...options, server_time: serverTime };
   }
-  const body = buildProblem(code, status, detail, options);
+  const problem = buildProblem(code, status, detail, options);
+  const body =
+    options?.errors && options.errors.length > 0 ? { ...problem, errors: options.errors } : problem;
   return reply
     .status(status)
     .header("content-type", "application/problem+json; charset=utf-8")

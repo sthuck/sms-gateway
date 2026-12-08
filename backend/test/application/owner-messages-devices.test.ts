@@ -336,7 +336,10 @@ describe("ListDevices / RenameDevice", () => {
     });
 
     const list = new ListDevices({ devices });
-    const foreignCursor = encodeDeviceCursor({ createdAt: theirsNewer, id: otherId });
+    const foreignCursor = encodeDeviceCursor({
+      t: theirsNewer.getTime() * 1000,
+      id: otherId,
+    });
     const page = await list.execute({ ownerId: OWNER, limit: 10, cursor: foreignCursor });
     expect(page.devices.map((d) => d.id)).not.toContain(otherId);
     expect(page.devices.every((d) => d.name === "Mine")).toBe(true);

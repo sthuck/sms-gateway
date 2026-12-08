@@ -45,6 +45,7 @@ export class GetMessage {
         sender: row.sender,
         body,
         receivedAt: row.receivedAt,
+        receivedAtUs: row.receivedAtUs,
         deviceId: row.deviceId,
         simSlot: row.simSlot,
         direction: row.direction as MessageDirection,

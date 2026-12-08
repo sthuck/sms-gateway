@@ -35,6 +35,8 @@ export type DeviceListItem = {
   name: string;
   status: "active" | "revoked";
   createdAt: Date;
+  /** `created_at` as epoch microseconds (full Postgres precision for keyset cursors). */
+  createdAtUs: number;
   lastSeenAt: Date | null;
   revokedAt: Date | null;
 };

@@ -23,6 +23,8 @@ export type MessageRecord = {
   sender: string;
   bodyCiphertext: Uint8Array;
   receivedAt: Date;
+  /** `received_at` as epoch microseconds (full Postgres precision for keyset cursors). */
+  receivedAtUs: number;
   simSlot: number | null;
   direction: MessageDirection;
 };
