@@ -56,7 +56,8 @@ pnpm --filter @sms-gateway/web build
 
 1. `POST /v1/pairing-codes` (MFA session enforced by the backend).
 2. Show QR (`qr_payload`) + short code + countdown to `expires_at`.
-3. Poll `GET /v1/devices?limit=100` every ~2.5s; a new active device id → success.
+3. Poll `GET /v1/devices` (newest-first first page) every ~2.5s; a new active
+   device id → success. Baseline known ids follow `next_cursor` until null.
 4. Expired / regenerate / MFA `401 mfa_required` are shown in-page.
 
 ## Inbox, devices, tokens
@@ -64,7 +65,8 @@ pnpm --filter @sms-gateway/web build
 - **Inbox** — `GET /v1/messages` with filters; opaque `next_cursor` pagination.
   Body search may return a short page with more cursor pages — use **Keep
   searching** while `next_cursor` is set.
-- **Devices** — `GET /v1/devices?limit=100`, rename (`PATCH`), revoke (`POST …/revoke`).
+- **Devices** — `GET /v1/devices` with `limit`/`cursor`/`next_cursor` (**Load
+  more**), rename (`PATCH`), revoke (`POST …/revoke`).
 - **Tokens** — list/create/revoke; the secret is shown once in-page (not stored in
   the browser).
 

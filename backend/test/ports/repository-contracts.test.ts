@@ -133,7 +133,9 @@ describe("outbound port contracts (null = not found; infra throws Infrastructure
         }),
       ).rejects.toBeInstanceOf(InfrastructureError);
       await expect(devices.findMe(OWNER, OWNER)).rejects.toBeInstanceOf(InfrastructureError);
-      await expect(devices.list(OWNER, 10)).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(devices.list({ ownerId: OWNER, limit: 10 })).rejects.toBeInstanceOf(
+        InfrastructureError,
+      );
       await expect(devices.rename(OWNER, OWNER, "Phone")).rejects.toBeInstanceOf(
         InfrastructureError,
       );
@@ -382,7 +384,7 @@ describe("outbound port contracts (null = not found; infra throws Infrastructure
             }),
         ],
         ["findMe", () => broken.findMe(OWNER, OWNER)],
-        ["list", () => broken.list(OWNER, 10)],
+        ["list", () => broken.list({ ownerId: OWNER, limit: 10 })],
         ["rename", () => broken.rename(OWNER, OWNER, "Phone")],
         ["revoke", () => broken.revoke(OWNER, OWNER, "127.0.0.1")],
       ];

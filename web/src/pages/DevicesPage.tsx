@@ -3,32 +3,61 @@ import { Link } from "react-router-dom";
 import { ApiError } from "../api/client";
 import type { DeviceList, OwnerDevice } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
+import { devicesListPath } from "../devices/query";
+
+const PAGE_LIMIT = 50;
 
 export function DevicesPage() {
   const { api } = useAuth();
   const [devices, setDevices] = useState<OwnerDevice[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+
+  const fetchPage = useCallback(
+    async (cursor: string | undefined, replace: boolean) => {
+      const list = await api.get<DeviceList>(devicesListPath({ limit: PAGE_LIMIT, cursor }));
+      setDevices((prev) => (replace ? list.devices : [...prev, ...list.devices]));
+      setNextCursor(list.next_cursor);
+    },
+    [api],
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const list = await api.get<DeviceList>("/v1/devices?limit=100");
-      setDevices(list.devices);
+      await fetchPage(undefined, true);
     } catch (err) {
       setDevices([]);
+      setNextCursor(null);
       setError(err instanceof ApiError ? err.message : "Failed to load devices.");
     } finally {
       setLoading(false);
     }
-  }, [api]);
+  }, [fetchPage]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const onLoadMore = async () => {
+    if (!nextCursor || loadingMore) {
+      return;
+    }
+    setLoadingMore(true);
+    setError(null);
+    try {
+      await fetchPage(nextCursor, false);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to load more devices.");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const onRename = async (device: OwnerDevice, event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -143,6 +172,19 @@ export function DevicesPage() {
             ))}
           </tbody>
         </table>
+      ) : null}
+
+      {!loading && nextCursor ? (
+        <p>
+          <button
+            type="button"
+            className="btn"
+            disabled={loadingMore}
+            onClick={() => void onLoadMore()}
+          >
+            {loadingMore ? "Loading…" : "Load more"}
+          </button>
+        </p>
       ) : null}
     </main>
   );

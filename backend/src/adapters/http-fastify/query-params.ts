@@ -31,6 +31,7 @@ export const listMessagesQuerySchema = z
 export const listDevicesQuerySchema = z
   .object({
     limit: singleQueryString.optional(),
+    cursor: singleQueryString.optional(),
   })
   .passthrough();
 

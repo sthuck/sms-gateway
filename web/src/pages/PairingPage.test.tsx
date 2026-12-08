@@ -24,7 +24,7 @@ describe("PairingPage", () => {
   beforeEach(() => {
     mockGet.mockReset();
     mockPost.mockReset();
-    mockGet.mockResolvedValue({ devices: [], limit: 100 } satisfies DeviceList);
+    mockGet.mockResolvedValue({ devices: [], next_cursor: null, limit: 50 } satisfies DeviceList);
   });
 
   afterEach(() => {

@@ -16,6 +16,7 @@ export {
   DEFAULT_DEVICE_LIST_LIMIT,
   MAX_DEVICE_LIST_LIMIT,
   type ListDevicesDeps,
+  type ListDevicesInput,
   type ListDevicesResult,
 } from "./list-devices.js";
 export { RenameDevice, MAX_DEVICE_NAME_LEN, type RenameDeviceDeps } from "./rename-device.js";

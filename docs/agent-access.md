@@ -76,7 +76,23 @@ null — do not treat a short page as the end of results.
 ## List devices
 
 ```bash
-curl -sS -H "Authorization: Bearer $TOKEN" "$BASE/v1/devices"
+curl -sS -H "Authorization: Bearer $TOKEN" "$BASE/v1/devices?limit=50"
+```
+
+### Cursor pagination
+
+Devices are newest-first (`created_at DESC, id DESC`). Follow `next_cursor`
+until null:
+
+```bash
+CURSOR=
+while :; do
+  RESP=$(curl -sS -H "Authorization: Bearer $TOKEN" \
+    "$BASE/v1/devices?limit=50${CURSOR:+&cursor=$CURSOR}")
+  echo "$RESP" | jq '.devices'
+  CURSOR=$(echo "$RESP" | jq -r '.next_cursor // empty')
+  [ -z "$CURSOR" ] && break
+done
 ```
 
 ## Revoke

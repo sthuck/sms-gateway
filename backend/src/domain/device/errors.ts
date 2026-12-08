@@ -18,17 +18,23 @@ export type DeviceErrorCode =
   | "not_found"
   | "service_unavailable";
 
+export type DeviceFieldError = {
+  path: string;
+  message: string;
+};
+
 export class DeviceError extends Error {
   readonly code: DeviceErrorCode;
   readonly status: number;
   readonly retryable: boolean;
   readonly serverTime?: number | undefined;
+  readonly errors?: DeviceFieldError[] | undefined;
 
   constructor(
     code: DeviceErrorCode,
     status: number,
     message: string,
-    options?: { retryable?: boolean; serverTime?: number },
+    options?: { retryable?: boolean; serverTime?: number; errors?: DeviceFieldError[] },
   ) {
     super(message);
     this.name = "DeviceError";
@@ -36,5 +42,6 @@ export class DeviceError extends Error {
     this.status = status;
     this.retryable = options?.retryable ?? false;
     this.serverTime = options?.serverTime;
+    this.errors = options?.errors;
   }
 }

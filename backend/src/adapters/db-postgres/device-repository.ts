@@ -124,16 +124,31 @@ export class PgDeviceAuthRepository implements DeviceAuthRepository {
     );
   }
 
-  list(ownerId: string, limit: number): Promise<DeviceListItem[]> {
+  list(input: {
+    ownerId: string;
+    limit: number;
+    cursor?: { createdAt: Date; id: string };
+  }): Promise<DeviceListItem[]> {
     return withDbInfra("device list failed", () =>
-      withOwner(this.pool, ownerId, async (client) => {
+      withOwner(this.pool, input.ownerId, async (client) => {
+        const params: unknown[] = [];
+        const where: string[] = [];
+        if (input.cursor) {
+          params.push(input.cursor.createdAt.toISOString(), input.cursor.id);
+          where.push(
+            `(d.created_at, d.id) < ($${params.length - 1}::timestamptz, $${params.length}::uuid)`,
+          );
+        }
+        params.push(input.limit);
+        const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
         const { rows } = await client.query<DeviceListRow>(
           `SELECT d.id, d.name, d.status, d.created_at, d.last_seen_at, dc.revoked_at
            FROM devices d
            LEFT JOIN device_credentials dc ON dc.device_id = d.id
+           ${whereSql}
            ORDER BY d.created_at DESC, d.id DESC
-           LIMIT $1`,
-          [limit],
+           LIMIT $${params.length}`,
+          params,
         );
         return rows.map(mapDeviceListRow);
       }),

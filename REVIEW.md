@@ -284,8 +284,17 @@ Recorded from the Code Reviewer while on the STH-47 keepalive branch. Not fixed 
 
 | Date | Area | Location | Severity | Description | Suggestion |
 | --- | --- | --- | --- | --- | --- |
-| 2026-12-08 | CI | `docker-release.yml` / `helm-release.yml` `link-release` | minor | `workflow_dispatch` runs skip the release-body upsert for the image and chart sections (`if: github.event_name == 'release'`). | Also upsert on dispatch when a matching GitHub Release tag exists, or document that only `release` events update notes. |
+| 2026-12-08 | CI | `docker-release.yml` / `helm-release.yml` `link-release` | MEDIUM | `workflow_dispatch` runs skip the release-body upsert for the image and chart sections (`if: github.event_name == 'release'`). | Also upsert on dispatch when a matching GitHub Release tag exists, or document that only `release` events update notes. |
 | 2026-12-08 | CI | shared `release-body-${{ tag }}` concurrency | minor | GitHub keeps only one pending run per concurrency group, so a third queued `link-release` job can be cancelled and that section skipped (run shows cancelled, not green). | Accept / document, or serialize via a single workflow / ordered queue that fails closed instead of cancelling. |
+
+## 2026-12-08 — Android release APK name / release-body PR #4 (deferred)
+
+| Date | Area | Location | Severity | Description | Suggestion |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-08 | CI | `.github/workflows/android-release.yml` APK asset match | medium | Glob / name matching for the uploaded prod APK is looser than `^sms-gateway-.*-prod-release\.apk$` and does not require exactly one match. | Match `^sms-gateway-.*-prod-release\.apk$` and fail closed unless there is exactly one match. |
+| 2026-12-08 | CI | `.github/scripts/android-apk-release-section.sh` | medium | Release notes APK section may not prefer `browser_download_url` from the GitHub release assets JSON. | Resolve the link from each asset's `browser_download_url`. |
+| 2026-12-08 | CI | APK section harness / CI coverage | minor | The APK section shell harness does not cover the `gh` release-asset lookup path and is not run in CI. | Extend the harness for the lookup path and wire it into a CI job. |
+| 2026-12-08 | CI | `ANDROID_KEY_ALIAS` secret vs variable | minor | Treating `ANDROID_KEY_ALIAS` as a secret masks the alias in logs (`build.gradle.kts` ~102), which hides a useful non-secret diagnostic. | Prefer a repo variable for the alias; keep keystore passwords/keys as secrets. |
 
 ## 2026-11-19 — PAT expiry / tokens UI (PR #43)
 

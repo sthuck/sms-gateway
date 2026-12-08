@@ -24,7 +24,7 @@ info:
 
     Errors use RFC 9457 `application/problem+json` with `code` and
     `retryable`, consistent with `docs/contracts/semantics.md`.
-  version: 0.6.0
+  version: 0.7.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -188,6 +188,10 @@ paths:
       operationId: listDevices
       tags: [Devices]
       summary: List devices for the authenticated owner
+      description: |
+        Keyset pagination over the owner's devices ordered by
+        `created_at DESC, id DESC` (newest first). Pass `cursor` from a prior
+        `next_cursor` to continue. `next_cursor` is null on the last page.
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -199,9 +203,17 @@ paths:
           schema:
             type: integer
             minimum: 1
-            maximum: 100
-            default: 100
+            maximum: 200
+            default: 50
           description: Single-valued; repeating the param yields 400
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+          description: |
+            Opaque cursor from a previous `next_cursor`. Single-valued;
+            repeating the param or a malformed value yields 400.
       responses:
         "200":
           description: Device list
@@ -905,16 +917,19 @@ components:
     DeviceList:
       type: object
       additionalProperties: false
-      required: [devices, limit]
+      required: [devices, next_cursor, limit]
       properties:
         devices:
           type: array
           items:
             $ref: "#/components/schemas/OwnerDevice"
+        next_cursor:
+          type: ["string", "null"]
+          description: Opaque cursor for the next page, or null when exhausted
         limit:
           type: integer
           minimum: 1
-          maximum: 100
+          maximum: 200
 
     PatchDeviceRequest:
       type: object
