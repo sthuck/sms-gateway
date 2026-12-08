@@ -3,7 +3,7 @@ import cors from "@fastify/cors";
 import type { Pool } from "pg";
 import { toFastifyTrustProxy, type Config } from "../config.js";
 import type { AccessHeadersMap } from "../domain/access-headers.js";
-import { buildLoggerOptions } from "../logger.js";
+import { buildLoggerOptions, sanitizeUrl } from "../logger.js";
 import { healthRoutes } from "../routes/health.js";
 import { createPool } from "../adapters/db-postgres/pool.js";
 import {
@@ -47,25 +47,30 @@ export type BuildAppOptions = {
   /** Override client access headers (tests). */
   deviceAccessHeaders?: AccessHeadersMap | null;
   agentAccessHeaders?: AccessHeadersMap | null;
+  /** Test-only destination that receives newline-delimited JSON log lines. */
+  loggerDestination?: { write(chunk: string): void };
 };
 
 export async function buildApp(
   config: Config,
   options: BuildAppOptions = {},
 ): Promise<FastifyInstance> {
+  const loggerOptions = buildLoggerOptions(config.LOG_LEVEL);
   const app = Fastify({
-    logger: buildLoggerOptions(config.LOG_LEVEL),
+    logger: options.loggerDestination
+      ? { ...loggerOptions, stream: options.loggerDestination }
+      : loggerOptions,
     requestIdHeader: "x-request-id",
     bodyLimit: 1_048_576,
     trustProxy: toFastifyTrustProxy(config.trustProxy),
   });
 
-  // Extra guard: never attach raw bodies to request logs.
+  // Extra guard: bind method + sanitized URL only — never raw bodies or headers.
   app.addHook("onRequest", async (request) => {
     request.log = request.log.child({
       req: {
         method: request.method,
-        url: request.url,
+        url: sanitizeUrl(request.url),
       },
     });
   });

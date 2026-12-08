@@ -114,12 +114,16 @@ export async function registerDeadLetterObserver(
         return;
       }
       options.metrics?.inc(JOB_DEAD_LETTERED, { queue: queueName });
+      const data =
+        job.data && typeof job.data === "object" ? (job.data as Record<string, unknown>) : null;
       options.log.error(
         {
           queue: queueName,
           jobId: job.id,
-          data: job.data,
           retryCount: job.retryCount,
+          // IDs only — never dump arbitrary job payloads (may be invalid/hostile).
+          eventType: typeof data?.type === "string" ? data.type : undefined,
+          ownerId: typeof data?.owner_id === "string" ? data.owner_id : undefined,
         },
         "job landed in dead-letter queue",
       );
