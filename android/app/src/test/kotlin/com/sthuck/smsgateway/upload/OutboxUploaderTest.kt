@@ -267,28 +267,74 @@ class OutboxUploaderTest {
     fun rateLimitedHonoursRetryAfter() = runBlocking {
         DeviceApiMock.enqueueDeviceMe(server)
         dao.rows += sample("sms-1")
-        server.enqueue(
-            MockResponse()
-                .setResponseCode(429)
-                .setBody(
-                    """
-                    {
-                      "type":"about:blank",
-                      "title":"rate",
-                      "status":429,
-                      "code":"rate_limited",
-                      "retryable":true,
-                      "detail":"slow down"
-                    }
-                    """.trimIndent(),
-                )
-                .addHeader("Content-Type", "application/problem+json")
-                .addHeader("Retry-After", "30"),
+        enqueueRateLimited(
+            retryAfter = "30",
+            rateLimitReset = "99", // Retry-After wins over RateLimit-Reset
         )
         val result = uploader.runOnce(nowEpochMs = 1_000L)
         assertTrue(result is UploadPassResult.RetryLater)
+        assertEquals(ProblemCodes.RATE_LIMITED, (result as UploadPassResult.RetryLater).reason)
         assertEquals(1_000L + 30_000L, dao.rows.single().nextAttemptAtEpochMs)
         assertTrue(!dao.rows.single().parked)
+    }
+
+    @Test
+    fun rateLimitedFallsBackToRateLimitReset() = runBlocking {
+        DeviceApiMock.enqueueDeviceMe(server)
+        dao.rows += sample("sms-1")
+        enqueueRateLimited(rateLimitReset = "42")
+        val result = uploader.runOnce(nowEpochMs = 2_000L)
+        assertTrue(result is UploadPassResult.RetryLater)
+        assertEquals(2_000L + 42_000L, dao.rows.single().nextAttemptAtEpochMs)
+        assertTrue(!dao.rows.single().parked)
+    }
+
+    @Test
+    fun rateLimitedUsesBackoffWhenHeadersMissing() = runBlocking {
+        DeviceApiMock.enqueueDeviceMe(server)
+        dao.rows += sample("sms-1")
+        enqueueRateLimited()
+        val now = 1_000L
+        val result = uploader.runOnce(nowEpochMs = now)
+        assertTrue(result is UploadPassResult.RetryLater)
+        assertEquals(ProblemCodes.RATE_LIMITED, (result as UploadPassResult.RetryLater).reason)
+        val row = dao.rows.single()
+        assertTrue(!row.parked)
+        assertTrue(row.attemptCount >= 1)
+        // Full-jitter backoff may be 0; markRetry still ran (attemptCount bumped).
+        assertTrue(row.nextAttemptAtEpochMs >= now)
+        assertNull(OutboxUploader.parseRetryAfterRaw("", nowEpochMs = now))
+        assertNull(OutboxUploader.parseRateLimitResetRaw(""))
+    }
+
+    @Test
+    fun rateLimitedMalformedHeadersFallThroughToBackoff() = runBlocking {
+        DeviceApiMock.enqueueDeviceMe(server)
+        dao.rows += sample("sms-1")
+        enqueueRateLimited(retryAfter = "not-a-delay", rateLimitReset = "nope")
+        val now = 3_000L
+        val result = uploader.runOnce(nowEpochMs = now)
+        assertTrue(result is UploadPassResult.RetryLater)
+        val row = dao.rows.single()
+        assertTrue(!row.parked)
+        assertTrue(row.attemptCount >= 1)
+        assertTrue(row.nextAttemptAtEpochMs >= now)
+        assertNull(OutboxUploader.parseRetryAfterRaw("not-a-delay", nowEpochMs = now))
+        assertNull(OutboxUploader.parseRateLimitResetRaw("nope"))
+    }
+
+    @Test
+    fun rateLimitHeaderParsers() {
+        assertEquals(12_000L, OutboxUploader.parseRetryAfterRaw("12", nowEpochMs = 0L))
+        assertNull(OutboxUploader.parseRetryAfterRaw("", nowEpochMs = 0L))
+        assertNull(OutboxUploader.parseRetryAfterRaw("bogus", nowEpochMs = 0L))
+
+        // RateLimit-Reset is delta-seconds (OpenAPI), not an absolute epoch.
+        assertEquals(42_000L, OutboxUploader.parseRateLimitResetRaw("42"))
+        assertEquals(0L, OutboxUploader.parseRateLimitResetRaw("0"))
+        assertNull(OutboxUploader.parseRateLimitResetRaw(""))
+        assertNull(OutboxUploader.parseRateLimitResetRaw("reset-at-epoch-nope"))
+        assertNull(OutboxUploader.parseRateLimitResetRaw("12.5"))
     }
 
     @Test
@@ -389,7 +435,7 @@ class OutboxUploaderTest {
     }
 
     @Test
-    fun invalidSignatureRetriesWithoutWipingOrParking() = runBlocking {
+    fun invalidSignatureParksWithoutWipingOrAutoRetry() = runBlocking {
         dao.rows += sample("sms-otp")
         DeviceApiMock.enqueueDeviceMe(server)
         DeviceApiMock.enqueueProblem(
@@ -402,15 +448,15 @@ class OutboxUploaderTest {
         )
         val now = 1_000L
         val result = uploader.runOnce(nowEpochMs = now)
-        assertTrue(result is UploadPassResult.RetryLater)
-        assertEquals(ProblemCodes.INVALID_SIGNATURE, (result as UploadPassResult.RetryLater).reason)
+        assertTrue(result is UploadPassResult.MorePending)
         val row = dao.rows.single()
-        assertTrue(!row.parked)
-        assertTrue(row.attemptCount >= 1)
-        assertTrue(
-            "invalid_signature must back off (nextAttemptAt=$row.nextAttemptAtEpochMs)",
-            row.nextAttemptAtEpochMs > now,
-        )
+        assertTrue(row.parked)
+        assertTrue(row.lastError!!.startsWith("${ProblemCodes.INVALID_SIGNATURE}:"))
+        assertTrue(row.lastError!!.contains("mismatch"))
+        // Spec: do not blind-retry — parked rows stay until manual unpark.
+        assertEquals(now, row.nextAttemptAtEpochMs)
+        assertEquals(DeviceApiMock.SAMPLE_DEVICE_ID, credentials.current().deviceId)
+        assertTrue(credentials.current().isPaired)
     }
 
     @Test
@@ -553,6 +599,34 @@ class OutboxUploaderTest {
         assertTrue(rOk is UploadPassResult.Idle)
         assertNull(credentials.current().tunnelAuthError)
         assertTrue(dao.rows.isEmpty())
+    }
+
+    private fun enqueueRateLimited(
+        retryAfter: String? = null,
+        rateLimitReset: String? = null,
+    ) {
+        val response = MockResponse()
+            .setResponseCode(429)
+            .setBody(
+                """
+                {
+                  "type":"about:blank",
+                  "title":"rate",
+                  "status":429,
+                  "code":"rate_limited",
+                  "retryable":true,
+                  "detail":"slow down"
+                }
+                """.trimIndent(),
+            )
+            .addHeader("Content-Type", "application/problem+json")
+        if (retryAfter != null) {
+            response.addHeader("Retry-After", retryAfter)
+        }
+        if (rateLimitReset != null) {
+            response.addHeader("RateLimit-Reset", rateLimitReset)
+        }
+        server.enqueue(response)
     }
 
     private fun sample(id: String, body: String = "hello") = QueuedMessageEntity(
