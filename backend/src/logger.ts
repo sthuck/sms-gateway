@@ -1,22 +1,22 @@
 import pino, { type Logger, type LoggerOptions } from "pino";
 
 /**
- * Query-string keys whose values must never appear in logged URLs
- * (OIDC callback, token redirects, pairing deep links).
+ * Query-string keys whose values may appear in logged URLs (pagination /
+ * non-sensitive filters used by owner list routes). Fail-closed: every other
+ * key keeps its name but the value is replaced with `[REDACTED]` — covering
+ * `q`, `sender`, OIDC callback params, and any future key by default.
  */
-export const SENSITIVE_QUERY_KEYS = [
-  "code",
-  "state",
-  "id_token",
-  "access_token",
-  "refresh_token",
-  "token",
-  "client_secret",
-  "pairing_code",
-  "session",
+export const LOGGED_QUERY_ALLOWLIST = [
+  "limit",
+  "cursor",
+  "device_id",
+  "received_after",
+  "received_before",
 ] as const;
 
-const SENSITIVE_QUERY_KEY_SET = new Set<string>(SENSITIVE_QUERY_KEYS.map((k) => k.toLowerCase()));
+const LOGGED_QUERY_ALLOWLIST_SET = new Set<string>(
+  LOGGED_QUERY_ALLOWLIST.map((k) => k.toLowerCase()),
+);
 
 /**
  * Paths whose values must never appear in logs (message bodies, secrets,
@@ -49,6 +49,7 @@ export const REDACT_PATHS = [
   "err.meta",
   "cause.body",
   "cause.text",
+  "sender",
 
   // Ciphertext / envelope keys
   "bodyCiphertext",
@@ -151,8 +152,9 @@ export const REDACT_PATHS = [
 export const REDACT_CENSOR = "[REDACTED]";
 
 /**
- * Strip sensitive query-string values from a request URL before it is bound
- * into log context. Path and non-sensitive params are preserved.
+ * Sanitize a request URL for log context. Keeps the path. Query values are
+ * fail-closed: only `LOGGED_QUERY_ALLOWLIST` keys keep their values; every
+ * other key is logged with value `[REDACTED]`.
  */
 export function sanitizeUrl(url: string | undefined | null): string | undefined {
   if (url == null || url === "") {
@@ -167,12 +169,12 @@ export function sanitizeUrl(url: string | undefined | null): string | undefined 
   const parts: string[] = [];
   let changed = false;
   for (const [key, value] of params.entries()) {
-    if (SENSITIVE_QUERY_KEY_SET.has(key.toLowerCase())) {
+    if (LOGGED_QUERY_ALLOWLIST_SET.has(key.toLowerCase())) {
+      parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`);
+    } else {
       // Keep the censor literal (do not percent-encode) so log lines stay greppable.
       parts.push(`${encodeURIComponent(key)}=${REDACT_CENSOR}`);
       changed = true;
-    } else {
-      parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`);
     }
   }
   if (!changed) {

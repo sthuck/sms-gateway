@@ -24,16 +24,17 @@ redacts the same fields and never dumps full request/response payloads.
 Treat the following as **never-logged** (values replaced with `[REDACTED]`,
 or omitted by serializers):
 
-| Class | Examples |
-| --- | --- |
-| SMS content | `body`, `text`, `message` / `messages[*].body`, plaintext and ciphertext |
-| Auth credentials | `Authorization` / Bearer PATs & JWTs, session / CSRF cookies, `Set-Cookie` |
-| OIDC | client secret; callback `code`, `state`, `id_token`, `access_token`, `refresh_token` |
-| Pairing | pairing codes, `qr_payload`, device signatures / nonces / public keys at rest in logs |
-| Encryption | `KEK` / `KEK_FILE`, DEKs, `wrapped_dek`, `body_ciphertext` |
-| Tokens | PAT plaintext (`token` / `secret` at creation), API keys |
-| Infra secrets | `DATABASE_URL`, DB passwords, Cloudflare Access client secrets / `access_headers` |
-| Queue payloads | arbitrary `job.data` dumps — log IDs only (`owner_id`, event `type`, …) |
+| Class            | Examples                                                                                 |
+| ---------------- | ---------------------------------------------------------------------------------------- |
+| SMS content      | `body`, `text`, `message` / `messages[*].body`, plaintext and ciphertext; phone `sender` |
+| Auth credentials | `Authorization` / Bearer PATs & JWTs, session / CSRF cookies, `Set-Cookie`               |
+| OIDC             | client secret; callback `code`, `state`, `id_token`, `access_token`, `refresh_token`     |
+| Pairing          | pairing codes, `qr_payload`, device signatures / nonces / public keys at rest in logs    |
+| Encryption       | `KEK` / `KEK_FILE`, DEKs, `wrapped_dek`, `body_ciphertext`                               |
+| Tokens           | PAT plaintext (`token` / `secret` at creation), API keys                                 |
+| Infra secrets    | `DATABASE_URL`, DB passwords, Cloudflare Access client secrets / `access_headers`        |
+| Queue payloads   | arbitrary `job.data` dumps — log IDs only (`owner_id`, event `type`, …)                  |
+| Logged URLs      | Query values are **fail-closed**: only `LOGGED_QUERY_ALLOWLIST` keeps cleartext          |
 
 ### Mechanism
 
@@ -46,9 +47,12 @@ or omitted by serializers):
    - `res`: `statusCode` only.
    - `err`: `type` / `message` / `stack` / `code` / `statusCode` only — strips
      custom props that may embed bodies or params.
-4. **`sanitizeUrl`** — redacts sensitive query keys in logged URLs (OIDC
-   callback is the primary case). Also applied when binding `request.log` child
-   context in `buildApp`.
+4. **`sanitizeUrl`** — fail-closed query logging. Path is kept. Values are kept
+   only for `LOGGED_QUERY_ALLOWLIST` (`limit`, `cursor`, `device_id`,
+   `received_after`, `received_before`). Every other key (including `q`,
+   `sender`, OIDC `code`/`state`/`id_token`, and unknown future keys) is logged
+   as `key=[REDACTED]`. Applied in the `req` serializer and when binding
+   `request.log` child context in `buildApp`.
 5. **Handler discipline** — prefer logging IDs and error messages; never attach
    `request.body`, raw headers, or PAT/pairing secrets to log fields. Queue DLQ
    observers must not dump `job.data`.
@@ -57,10 +61,12 @@ or omitted by serializers):
 
 When adding a new secret-bearing field or route:
 
-1. Add the pino path(s) to `REDACT_PATHS` (and query keys to
-   `SENSITIVE_QUERY_KEYS` when they appear in URLs).
-2. Prefer omitting the field in application log calls over relying on redaction.
-3. Extend `backend/test/logger.test.ts` and, for HTTP surfaces,
+1. Add the pino path(s) to `REDACT_PATHS`.
+2. For new **non-sensitive** query params that should appear in access logs, add
+   them to `LOGGED_QUERY_ALLOWLIST`. Do **not** add sensitive filters (`q`,
+   `sender`, tokens, OIDC params) — fail-closed already redacts them.
+3. Prefer omitting the field in application log calls over relying on redaction.
+4. Extend `backend/test/logger.test.ts` and, for HTTP surfaces,
    `backend/test/logger-routes.test.ts` so a captured pino destination asserts
    the literal secret never appears.
 
@@ -68,8 +74,11 @@ When adding a new secret-bearing field or route:
 
 - Request access logs remain useful (method, path, status, request id) without
   headers or bodies.
-- OIDC callback lines show `[REDACTED]` query values instead of auth codes.
-- Over-broad keys such as `code` / `state` / `token` redact non-secret uses of
-  those names in log objects; that is an intentional safety bias.
+- Access-log query strings show clear values only for allowlisted pagination /
+  filter keys; OIDC callbacks and message search (`q` / `sender`) show
+  `[REDACTED]`.
+- Over-broad redact keys such as `code` / `state` / `token` / `sender` redact
+  non-secret uses of those names in log objects; that is an intentional safety
+  bias.
 - Redaction is not a substitute for keeping secrets out of error **messages**;
   throw/log text must still avoid embedding SMS bodies or credentials.

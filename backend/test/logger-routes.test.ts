@@ -227,6 +227,57 @@ describe("logger redaction on representative routes", () => {
     assertNeverLogged(capture.lines, [BEARER_PAT, "READPATSECRET"]);
   });
 
+  it("does not log q or sender on GET /v1/messages request logs", async () => {
+    const capture = createLogCapture();
+    const SEARCH = "123456";
+    const SENDER = "+972501234567";
+    const config = loadConfig({
+      NODE_ENV: "test",
+      HOST: "127.0.0.1",
+      PORT: "8080",
+      LOG_LEVEL: "info",
+    });
+
+    app = await buildApp(config, {
+      pool: {} as Pool,
+      loggerDestination: capture,
+      auth: {
+        config: null,
+        skipDiscovery: true,
+        useCases: emptyAuthUseCases({
+          resolveOwnerPat: {
+            execute: async () => ({ ownerId: OWNER_ID }),
+          } as unknown as AuthUseCases["resolveOwnerPat"],
+        }),
+      },
+      deviceUseCases: emptyDeviceUseCases({
+        listMessages: {
+          execute: async () => ({
+            messages: [],
+            nextCursor: null,
+            limit: 50,
+          }),
+        } as unknown as DeviceUseCases["listMessages"],
+      }),
+    });
+    await app.ready();
+
+    const res = await app.inject({
+      method: "GET",
+      url: `/v1/messages?q=${SEARCH}&sender=${encodeURIComponent(SENDER)}`,
+      headers: { authorization: `Bearer ${BEARER_PAT}` },
+    });
+
+    expect(res.statusCode).toBe(200);
+    assertNeverLogged(capture.lines, [SEARCH, SENDER, "972501234567"]);
+
+    const incoming = capture.lines
+      .map((line) => JSON.parse(line) as { msg?: string; req?: { url?: string } })
+      .find((row) => row.msg === "incoming request");
+    expect(incoming?.req?.url).toContain(`q=${REDACT_CENSOR}`);
+    expect(incoming?.req?.url).toContain(`sender=${REDACT_CENSOR}`);
+  });
+
   it("redacts OIDC callback query params in request logs", async () => {
     const capture = createLogCapture();
     const config = loadConfig({

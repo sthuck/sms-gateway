@@ -22,7 +22,7 @@ describe("logger redaction", () => {
     expect(lines.length).toBeGreaterThan(0);
     const parsed = JSON.parse(lines[0]!) as { body?: string; sender?: string };
     expect(parsed.body).toBe(REDACT_CENSOR);
-    expect(parsed.sender).toBe("+15551234567");
+    expect(parsed.sender).toBe(REDACT_CENSOR);
   });
 
   it("redacts Cloudflare Access secrets, access_headers, and qr_payload fields", () => {
@@ -140,8 +140,11 @@ describe("logger redaction", () => {
   it("sanitizes sensitive query params in URLs and req serializer", () => {
     expect(sanitizeUrl("/v1/messages")).toBe("/v1/messages");
     expect(sanitizeUrl("/v1/auth/callback?code=SECRET&state=STATE&foo=1")).toBe(
-      `/v1/auth/callback?code=${REDACT_CENSOR}&state=${REDACT_CENSOR}&foo=1`,
+      `/v1/auth/callback?code=${REDACT_CENSOR}&state=${REDACT_CENSOR}&foo=${REDACT_CENSOR}`,
     );
+    expect(
+      sanitizeUrl("/v1/messages?q=123456&sender=%2B972501234567&limit=10&device_id=dev-1"),
+    ).toBe(`/v1/messages?q=${REDACT_CENSOR}&sender=${REDACT_CENSOR}&limit=10&device_id=dev-1`);
 
     const lines = captureLog((logger) => {
       logger.info(
