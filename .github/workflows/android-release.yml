@@ -26,7 +26,10 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.version.outputs.tag }}
-      apk_name: ${{ steps.apk.outputs.name }}
+      # Intentionally omit apk_name: Actions blanks job outputs that contain
+      # secret substrings. ANDROID_KEY_ALIAS (often "sms-gateway") appears in
+      # the APK filename, so needs.release.outputs.apk_name arrived empty in
+      # link-release ("Skip output 'apk_name' since it may contain secret").
     defaults:
       run:
         working-directory: android
@@ -257,14 +260,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.release.outputs.tag }}
-          APK_NAME: ${{ needs.release.outputs.apk_name }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # Resolve the uploaded asset in this job — never via job outputs
+          # (secret-substring masking blanks apk_name; see release job note).
+          APK_NAME="$(
+            gh release view "$TAG" --repo "$REPO" --json assets \
+              --jq '[.assets[].name | select(endswith(".apk"))] | first // empty'
+          )"
           CONTENT="$(mktemp)"
-          {
-            echo "### Android APK"
-            echo
-            echo "- Asset: \`${APK_NAME}\` (attached to this release)"
-            echo "- Install / update: [Obtainium](docs/android/obtainium.md) · [Install](docs/android/install.md)"
-          } > "$CONTENT"
+          .github/scripts/android-apk-release-section.sh "$TAG" "$REPO" "$APK_NAME" "$CONTENT"
           .github/scripts/upsert-release-section.sh "$TAG" "android-apk" "$CONTENT"

@@ -274,6 +274,18 @@ Recorded from the Code Reviewer while on the STH-47 keepalive branch. Not fixed 
 | 2026-12-08 | Backend | `test/logger-routes.test.ts` OIDC callback | minor | The OIDC callback redaction test accepts status 302, 400, or 500, so it can pass on a rejected callback path. | Pin the expected status to 302 (successful stubbed completeLogin). |
 | 2026-12-08 | Backend | `test/logger-routes.test.ts` OIDC stub | minor | Stub `sessionId` / `csrfToken` values (`session-should-not-log`, `csrf-should-not-log`) are never asserted absent from captured logs. | Add them to `assertNeverLogged`. |
 | 2026-12-08 | Backend | `worker.ts` startup failure | minor | `main().catch` uses `console.error(err)`, which bypasses pino redaction/serializers. | Log via `createLogger("error").error({ err }, …)` instead. |
+| 2026-12-08 | Backend | `logger.ts` ~171-175 allowlisted query values | minor | Allowlisted logged query keys keep any value verbatim; a hostile or malformed `cursor` / `device_id` (etc.) is logged in clear. | Shape-check each allowlisted value (e.g. cursor / device_id formats) and redact when it does not fit. |
+| 2026-12-08 | Backend | `test/logger-routes.test.ts` ~232 | minor | Test marker `"123456"` can collide with pino timestamps in captured log text. | Use a distinctive marker that cannot appear in timestamps. |
+| 2026-12-08 | Backend | `logger.ts` redact paths | minor | Redact-path depth and casing limits are undocumented / easy to miss for nested or differently cased fields. | Document and, where cheap, extend coverage for depth / casing. |
+| 2026-12-08 | Backend | `logger.ts` URL sanitization | minor | URL fragments and `url` / `originalUrl` fields are not covered the same way as the `req` serializer's sanitized URL. | Redact fragments; sanitize `url` / `originalUrl` if logged. |
+| 2026-12-08 | Docs | `docs/adr/0003-logging-redaction.md` | minor | ADR 0003 does not note allowlist value shape-checks, redact-path depth/casing limits, or fragment / `url`/`originalUrl` gaps. | Document these limits in the ADR. |
+
+## 2026-12-08 — release-body link-release PR #1 minors (deferred)
+
+| Date | Area | Location | Severity | Description | Suggestion |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-08 | CI | `docker-release.yml` / `helm-release.yml` `link-release` | minor | `workflow_dispatch` runs skip the release-body upsert for the image and chart sections (`if: github.event_name == 'release'`). | Also upsert on dispatch when a matching GitHub Release tag exists, or document that only `release` events update notes. |
+| 2026-12-08 | CI | shared `release-body-${{ tag }}` concurrency | minor | GitHub keeps only one pending run per concurrency group, so a third queued `link-release` job can be cancelled and that section skipped (run shows cancelled, not green). | Accept / document, or serialize via a single workflow / ordered queue that fails closed instead of cancelling. |
 
 ## 2026-11-19 — PAT expiry / tokens UI (PR #43)
 
