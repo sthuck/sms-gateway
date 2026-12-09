@@ -40,6 +40,8 @@ import type {
   MessageUpsertRow,
 } from "../../../src/ports/outbound/message-repository.js";
 import type {
+  AddStreamMembershipsInput,
+  AddStreamMembershipsResult,
   InsertStreamInput,
   ListStreamMessagesInput,
   ListStreamMessagesResult,
@@ -841,6 +843,8 @@ export class MemoryStreamRepository implements StreamRepository {
   readonly byId = new Map<string, Stream>();
   /** streamId → membership rows (test seeding for listMessages). */
   readonly memberships = new Map<string, StreamMessageRecord[]>();
+  /** streamId → last allocated membership_seq (mirrors streams.last_membership_seq). */
+  readonly seqCounters = new Map<string, number>();
   published: Array<{
     type: "stream.reclassify";
     owner_id: string;
@@ -940,6 +944,14 @@ export class MemoryStreamRepository implements StreamRepository {
     if (!stream) return { messages: null };
 
     let rows = [...(this.memberships.get(input.streamId) ?? [])];
+    if (input.order === "sequence") {
+      rows.sort((a, b) => a.membershipSeq - b.membershipSeq);
+      if (input.afterSeq !== undefined) {
+        rows = rows.filter((r) => r.membershipSeq > input.afterSeq!);
+      }
+      return { messages: rows.slice(0, input.limit) };
+    }
+
     rows.sort((a, b) => {
       const t = b.receivedAtUs - a.receivedAtUs;
       if (t !== 0) return t;
@@ -955,13 +967,48 @@ export class MemoryStreamRepository implements StreamRepository {
     return { messages: rows.slice(0, input.limit) };
   }
 
+  async addMemberships(
+    input: AddStreamMembershipsInput,
+  ): Promise<AddStreamMembershipsResult | null> {
+    maybeFault(this.fault, "memory stream membership insert failed");
+    const stream = await this.findById(input.ownerId, input.streamId);
+    if (!stream) return null;
+    if (input.items.length === 0) return { membershipSeqs: [] };
+
+    const counter = this.seqCounters.get(input.streamId) ?? 0;
+    const seqs = input.items.map((_, i) => counter + i + 1);
+    this.seqCounters.set(input.streamId, counter + input.items.length);
+    return { membershipSeqs: seqs };
+  }
+
+  async removeMembership(input: {
+    ownerId: string;
+    streamId: string;
+    messageId: string;
+  }): Promise<boolean> {
+    maybeFault(this.fault, "memory stream membership delete failed");
+    const stream = await this.findById(input.ownerId, input.streamId);
+    if (!stream) return false;
+    const list = this.memberships.get(input.streamId) ?? [];
+    const next = list.filter((r) => r.id !== input.messageId);
+    if (next.length === list.length) return false;
+    this.memberships.set(input.streamId, next);
+    return true;
+  }
+
   seedMembership(
     streamId: string,
-    row: Omit<StreamMessageRecord, "receivedAtUs"> & { receivedAtUs?: number },
+    row: Omit<StreamMessageRecord, "receivedAtUs" | "membershipSeq"> & {
+      receivedAtUs?: number;
+      membershipSeq?: number;
+    },
   ): void {
     const list = this.memberships.get(streamId) ?? [];
+    const membershipSeq = row.membershipSeq ?? (this.seqCounters.get(streamId) ?? 0) + 1;
+    this.seqCounters.set(streamId, Math.max(this.seqCounters.get(streamId) ?? 0, membershipSeq));
     list.push({
       ...row,
+      membershipSeq,
       receivedAtUs: row.receivedAtUs ?? row.receivedAt.getTime() * 1000,
     });
     this.memberships.set(streamId, list);

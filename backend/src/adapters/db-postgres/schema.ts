@@ -11,6 +11,7 @@
  */
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   check,
   customType,
@@ -230,11 +231,17 @@ export const streams = pgTable(
     aiPrompt: text("ai_prompt"),
     version: integer("version").notNull().default(1),
     backfillStatus: streamBackfillStatus("backfill_status").notNull().default("pending"),
+    /**
+     * High-water mark for commit-ordered membership_seq allocation (STH-80).
+     * Writers bump this with UPDATE … RETURNING in the same txn as INSERT.
+     */
+    lastMembershipSeq: bigint("last_membership_seq", { mode: "number" }).notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     check("streams_version_positive", sql`${t.version} >= 1`),
+    check("streams_last_membership_seq_nonneg", sql`${t.lastMembershipSeq} >= 0`),
     index("idx_streams_owner").on(t.ownerId),
     pgPolicy("owner_isolation", ownerIsolation),
   ],
@@ -255,12 +262,20 @@ export const streamMembership = pgTable(
     matchedBy: matchedBy("matched_by").notNull(),
     confidence: real("confidence"),
     streamVersion: integer("stream_version").notNull(),
+    /**
+     * Per-stream commit-ordered join sequence (STH-80). Allocated from
+     * streams.last_membership_seq; re-adds after removal get a new value.
+     */
+    membershipSeq: bigint("membership_seq", { mode: "number" }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     primaryKey({ name: "stream_membership_pkey", columns: [t.streamId, t.messageId] }),
     check("stream_membership_version_positive", sql`${t.streamVersion} >= 1`),
+    check("stream_membership_seq_positive", sql`${t.membershipSeq} >= 1`),
+    unique("stream_membership_stream_seq_unique").on(t.streamId, t.membershipSeq),
     index("idx_stream_membership_stream").on(t.streamId, t.createdAt.desc().nullsFirst()),
+    index("idx_stream_membership_stream_seq").on(t.streamId, t.membershipSeq),
     index("idx_stream_membership_message").on(t.messageId),
     index("idx_stream_membership_owner").on(t.ownerId),
     pgPolicy("owner_isolation", ownerIsolation),

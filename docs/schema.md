@@ -106,6 +106,7 @@ erDiagram
     text ai_prompt
     int version
     stream_backfill_status backfill_status
+    bigint last_membership_seq
   }
 
   stream_membership {
@@ -115,6 +116,7 @@ erDiagram
     matched_by matched_by
     real confidence
     int stream_version
+    bigint membership_seq
   }
 
   stream_shares {
@@ -181,8 +183,8 @@ erDiagram
 | `device_credentials` | One active credential row per device; ES256 SPKI public key per `docs/contracts/device-signing.md`. |
 | `pairing_codes` | Short-lived, single-use. **Store only `code_hash`**, never the plaintext code. |
 | `messages` | UNIQUE `(device_id, device_msg_id)` (idempotency). `device_msg_id` ≤ 128 chars. |
-| `streams` | `mode`: `rules` \| `ai` \| `hybrid`. |
-| `stream_membership` | Composite PK `(stream_id, message_id)`; `owner_id` denormalised for RLS. |
+| `streams` | `mode`: `rules` \| `ai` \| `hybrid`. `last_membership_seq` is the high-water mark for commit-ordered membership sequence allocation (STH-80). |
+| `stream_membership` | Composite PK `(stream_id, message_id)`; `owner_id` denormalised for RLS. `membership_seq` is a per-stream monotonic join sequence (unique with `stream_id`) used by resume/poll cursors (`order=sequence`). |
 | `stream_shares` | Per-stream read-only sharing (Phase 7 / STH-68). `status`: `pending` \| `active` \| `declined` \| `revoked`. RLS on stream `owner_id`; grantee access via `SECURITY DEFINER` only. See `docs/design/stream-sharing.md`. |
 | `agent_clients` | `api_key` (hash + prefix) or `oauth` (`client_id` + redirect URIs). |
 | `agent_grants` | Scopes default `stream:read`. |
@@ -350,11 +352,37 @@ See `docs/design/stream-sharing.md` and `docs/adr/0004-stream-sharing.md`.
 | `app.claim_pending_shares(viewer, account_email)` | At login, bind pending invites whose `invitee_email` matches the account email (case-insensitive). No `email_verified` check in v1. |
 | `app.shared_stream_page(viewer, stream_id, limit, cursor, ip)` | Sole cross-tenant message read. Requires an `active` share; joins `stream_membership` to `messages`; returns ciphertext + decrypt context (`owner_id`, `device_id`, `device_msg_id`); writes `share.read` audit and bumps `last_read_at` in the same transaction. |
 
+## Membership sequence allocation (STH-80)
+
+`stream_membership.membership_seq` is **not** a `BIGSERIAL`. Sequence
+`nextval` is assigned at INSERT time, not commit time: two concurrent
+writers can allocate 11 and 12, and if 12 commits first a resume reader
+that already advanced past 12 will never see 11.
+
+Instead each `streams` row holds `last_membership_seq`. Writers allocate
+inside the same transaction that inserts membership rows:
+
+```sql
+UPDATE streams
+SET last_membership_seq = last_membership_seq + $n
+WHERE id = $1
+RETURNING last_membership_seq;
+```
+
+The `UPDATE` takes a row lock that serializes writers per stream until
+commit, so a sequence value becomes visible to readers only after the
+allocating transaction commits. Re-adding a message that was previously
+removed from the stream allocates a **new** sequence (delete then insert).
+
+Browse listing (`order=received_at`) still uses `messages.received_at`;
+agent/MCP resume uses `order=sequence` on `membership_seq ASC`.
+
 ## Indexes (selected)
 
 - `messages (owner_id, received_at DESC)`
 - `messages (device_id, device_msg_id)` unique
 - `stream_membership (stream_id, created_at DESC)`
+- `stream_membership (stream_id, membership_seq)` (+ unique)
 - `user_identities (issuer, sub)` unique
 - `pairing_codes (code_hash)` unique
 - `audit_log (owner_id, at DESC)`

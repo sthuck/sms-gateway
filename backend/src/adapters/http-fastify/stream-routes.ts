@@ -350,18 +350,35 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
         });
       }
       const { id } = request.params as { id: string };
-      const query = request.query as { limit?: string; cursor?: string };
+      const query = request.query as { limit?: string; cursor?: string; order?: string };
       const listInput: {
         ownerId: string;
         streamId: string;
         limit?: number;
         cursor?: string;
+        order?: "received_at" | "sequence";
       } = {
         ownerId: request.ownerId!,
         streamId: id,
       };
       if (query.limit !== undefined) listInput.limit = Number(query.limit);
       if (query.cursor !== undefined) listInput.cursor = query.cursor;
+      if (query.order !== undefined) {
+        if (query.order !== "received_at" && query.order !== "sequence") {
+          return sendProblem(
+            reply,
+            "invalid_request",
+            400,
+            "order must be received_at or sequence",
+            {
+              retryable: false,
+              instance: `/v1/streams/${id}/messages`,
+              errors: [{ path: "order", message: "must be received_at or sequence" }],
+            },
+          );
+        }
+        listInput.order = query.order;
+      }
 
       try {
         const result = await listMessages.execute(listInput);
@@ -377,9 +394,11 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
             matched_by: m.matchedBy,
             confidence: m.confidence,
             stream_version: m.streamVersion,
+            membership_seq: m.membershipSeq,
           })),
           next_cursor: result.nextCursor,
           limit: result.limit ?? listInput.limit ?? DEFAULT_STREAM_MESSAGES_LIMIT,
+          order: result.order,
         });
       } catch (err) {
         if (err instanceof StreamError) {

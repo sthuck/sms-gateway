@@ -469,11 +469,24 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
           ],
         );
         messageIds.push(inserted.rows[0]!.id);
+      }
+      const seqs = (
+        await client.query<{ last_membership_seq: string }>(
+          `UPDATE streams
+           SET last_membership_seq = last_membership_seq + $2
+           WHERE id = $1
+           RETURNING last_membership_seq`,
+          [streamId, messageIds.length],
+        )
+      ).rows[0]!;
+      const end = Number(seqs.last_membership_seq);
+      const start = end - messageIds.length + 1;
+      for (let i = 0; i < messageIds.length; i += 1) {
         await client.query(
           `INSERT INTO stream_membership (
-             stream_id, message_id, owner_id, matched_by, confidence, stream_version
-           ) VALUES ($1, $2, $3, 'rule', 1.0, 1)`,
-          [streamId, inserted.rows[0]!.id, aliceId],
+             stream_id, message_id, owner_id, matched_by, confidence, stream_version, membership_seq
+           ) VALUES ($1, $2, $3, 'rule', 1.0, 1, $4)`,
+          [streamId, messageIds[i], aliceId, start + i],
         );
       }
     });
@@ -580,11 +593,24 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
         );
         const id = inserted.rows[0]!.id;
         ids.push(id);
+      }
+      const seqs = (
+        await client.query<{ last_membership_seq: string }>(
+          `UPDATE streams
+           SET last_membership_seq = last_membership_seq + $2
+           WHERE id = $1
+           RETURNING last_membership_seq`,
+          [streamId, ids.length],
+        )
+      ).rows[0]!;
+      const end = Number(seqs.last_membership_seq);
+      const start = end - ids.length + 1;
+      for (let i = 0; i < ids.length; i += 1) {
         await client.query(
           `INSERT INTO stream_membership (
-             stream_id, message_id, owner_id, matched_by, confidence, stream_version
-           ) VALUES ($1, $2, $3, 'rule', 1.0, 1)`,
-          [streamId, id, aliceId],
+             stream_id, message_id, owner_id, matched_by, confidence, stream_version, membership_seq
+           ) VALUES ($1, $2, $3, 'rule', 1.0, 1, $4)`,
+          [streamId, ids[i], aliceId, start + i],
         );
       }
     });
@@ -691,5 +717,458 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
       payload: { mode: "rules", rules_json: [] },
     });
     expectAuthProblem(userApi, "/v1/streams:preview", "post", res, 401);
+  });
+
+  async function ensureDevice(): Promise<string> {
+    const deviceId = (
+      await admin.query<{ id: string }>(`SELECT id FROM devices WHERE owner_id = $1 LIMIT 1`, [
+        aliceId,
+      ])
+    ).rows[0]?.id;
+    if (deviceId) return deviceId;
+    return (
+      await admin.query<{ id: string }>(
+        `INSERT INTO devices (owner_id, name, platform_info, status)
+         VALUES ($1, 'STH-80 phone', '{}'::jsonb, 'active') RETURNING id`,
+        [aliceId],
+      )
+    ).rows[0]!.id;
+  }
+
+  it("GET /v1/streams/{id}/messages order=sequence delivers late upload after cursor (STH-80)", async () => {
+    const streams = new PgStreamRepository(appPool, queue);
+    const created = await app.inject({
+      method: "POST",
+      url: "/v1/streams",
+      headers: aliceHeaders(),
+      payload: { name: "resume late", mode: "rules", rules_json: [] },
+    });
+    const streamId = (created.json() as { id: string }).id;
+    const deviceId = await ensureDevice();
+
+    const earlyIds: string[] = [];
+    await withOwner(appPool, aliceId, async (client) => {
+      for (let i = 0; i < 3; i += 1) {
+        const inserted = await client.query<{ id: string }>(
+          `INSERT INTO messages (
+             owner_id, device_id, device_msg_id, sender, body_ciphertext,
+             received_at, sim_slot, direction
+           ) VALUES ($1, $2, $3, $4, $5, $6, 0, 'inbound')
+           RETURNING id`,
+          [
+            aliceId,
+            deviceId,
+            `late-early-${i}`,
+            `+300${i}`,
+            Buffer.from(`early-${i}`, "utf8"),
+            new Date(Date.UTC(2026, 8, 1, 12, 0, i)).toISOString(),
+          ],
+        );
+        earlyIds.push(inserted.rows[0]!.id);
+      }
+    });
+    await streams.addMemberships({
+      ownerId: aliceId,
+      streamId,
+      items: earlyIds.map((messageId) => ({
+        messageId,
+        matchedBy: "rule",
+        confidence: 1,
+        streamVersion: 1,
+      })),
+    });
+
+    const page1 = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?order=sequence&limit=10`,
+      cookies: { sms_session: aliceSession },
+    });
+    const p1 = expectOpenApiResponse(userApi, "/v1/streams/{id}/messages", "get", page1, {
+      status: 200,
+      contentType: "application/json",
+    }) as {
+      messages: Array<{ id: string; body: string; membership_seq: number }>;
+      next_cursor: string;
+      order: string;
+    };
+    expect(p1.order).toBe("sequence");
+    expect(p1.messages.map((m) => m.body)).toEqual(["early-0", "early-1", "early-2"]);
+    expect(p1.messages.map((m) => m.membership_seq)).toEqual([1, 2, 3]);
+    expect(p1.next_cursor).toBeTruthy();
+
+    // Late upload: old received_at, but membership joins after the cursor.
+    let lateId = "";
+    await withOwner(appPool, aliceId, async (client) => {
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO messages (
+           owner_id, device_id, device_msg_id, sender, body_ciphertext,
+           received_at, sim_slot, direction
+         ) VALUES ($1, $2, $3, $4, $5, $6, 0, 'inbound')
+         RETURNING id`,
+        [
+          aliceId,
+          deviceId,
+          "late-backlog",
+          "+3099",
+          Buffer.from("late-backlog", "utf8"),
+          new Date(Date.UTC(2026, 0, 1, 0, 0, 0)).toISOString(),
+        ],
+      );
+      lateId = inserted.rows[0]!.id;
+    });
+    await streams.addMemberships({
+      ownerId: aliceId,
+      streamId,
+      items: [{ messageId: lateId, matchedBy: "rule", confidence: 1, streamVersion: 1 }],
+    });
+
+    const page2 = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?order=sequence&limit=10&cursor=${encodeURIComponent(p1.next_cursor)}`,
+      cookies: { sms_session: aliceSession },
+    });
+    const p2 = expectOpenApiResponse(userApi, "/v1/streams/{id}/messages", "get", page2, {
+      status: 200,
+      contentType: "application/json",
+    }) as {
+      messages: Array<{ id: string; body: string; membership_seq: number }>;
+      next_cursor: string;
+    };
+    expect(p2.messages).toHaveLength(1);
+    expect(p2.messages[0]?.id).toBe(lateId);
+    expect(p2.messages[0]?.body).toBe("late-backlog");
+    expect(p2.messages[0]?.membership_seq).toBe(4);
+
+    // Browse order still newest-first by received_at (late message first).
+    const browse = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?limit=10`,
+      cookies: { sms_session: aliceSession },
+    });
+    const b = browse.json() as {
+      messages: Array<{ id: string; body: string }>;
+      order: string;
+      next_cursor: string | null;
+    };
+    expect(b.order).toBe("received_at");
+    expect(b.messages[0]?.body).toBe("early-2");
+    expect(b.messages.map((m) => m.body)).toEqual([
+      "early-2",
+      "early-1",
+      "early-0",
+      "late-backlog",
+    ]);
+    expect(b.next_cursor).toBeNull();
+  });
+
+  it("GET /v1/streams/{id}/messages order=sequence delivers reclassified membership (STH-80)", async () => {
+    const streams = new PgStreamRepository(appPool, queue);
+    const created = await app.inject({
+      method: "POST",
+      url: "/v1/streams",
+      headers: aliceHeaders(),
+      payload: { name: "resume reclass", mode: "rules", rules_json: [] },
+    });
+    const streamId = (created.json() as { id: string }).id;
+    const deviceId = await ensureDevice();
+
+    let msgA = "";
+    let msgB = "";
+    await withOwner(appPool, aliceId, async (client) => {
+      for (const [key, stamp] of [
+        ["reclass-a", "2026-09-01T10:00:00Z"],
+        ["reclass-b", "2026-09-01T11:00:00Z"],
+      ] as const) {
+        const inserted = await client.query<{ id: string }>(
+          `INSERT INTO messages (
+             owner_id, device_id, device_msg_id, sender, body_ciphertext,
+             received_at, sim_slot, direction
+           ) VALUES ($1, $2, $3, $4, $5, $6, 0, 'inbound')
+           RETURNING id`,
+          [aliceId, deviceId, key, "+4000", Buffer.from(key, "utf8"), stamp],
+        );
+        if (key === "reclass-a") msgA = inserted.rows[0]!.id;
+        else msgB = inserted.rows[0]!.id;
+      }
+    });
+
+    await streams.addMemberships({
+      ownerId: aliceId,
+      streamId,
+      items: [
+        { messageId: msgA, matchedBy: "rule", confidence: 1, streamVersion: 1 },
+        { messageId: msgB, matchedBy: "rule", confidence: 1, streamVersion: 1 },
+      ],
+    });
+
+    const page1 = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?order=sequence&limit=10`,
+      cookies: { sms_session: aliceSession },
+    });
+    const p1 = page1.json() as { next_cursor: string; messages: Array<{ membership_seq: number }> };
+    expect(p1.messages.map((m) => m.membership_seq)).toEqual([1, 2]);
+
+    // Remove B (simulate rule change), then re-add → new sequence after cursor.
+    await streams.removeMembership({ ownerId: aliceId, streamId, messageId: msgB });
+    await streams.addMemberships({
+      ownerId: aliceId,
+      streamId,
+      items: [{ messageId: msgB, matchedBy: "rule", confidence: 1, streamVersion: 2 }],
+    });
+
+    const page2 = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?order=sequence&limit=10&cursor=${encodeURIComponent(p1.next_cursor)}`,
+      cookies: { sms_session: aliceSession },
+    });
+    const p2 = page2.json() as {
+      messages: Array<{ id: string; membership_seq: number; stream_version: number }>;
+    };
+    expect(p2.messages).toHaveLength(1);
+    expect(p2.messages[0]?.id).toBe(msgB);
+    expect(p2.messages[0]?.membership_seq).toBe(3);
+    expect(p2.messages[0]?.stream_version).toBe(2);
+  });
+
+  it("GET /v1/streams/{id}/messages order=sequence has no skips/duplicates across polls (STH-80)", async () => {
+    const streams = new PgStreamRepository(appPool, queue);
+    const created = await app.inject({
+      method: "POST",
+      url: "/v1/streams",
+      headers: aliceHeaders(),
+      payload: { name: "resume pages", mode: "rules", rules_json: [] },
+    });
+    const streamId = (created.json() as { id: string }).id;
+    const deviceId = await ensureDevice();
+
+    const ids: string[] = [];
+    await withOwner(appPool, aliceId, async (client) => {
+      for (let i = 0; i < 7; i += 1) {
+        const inserted = await client.query<{ id: string }>(
+          `INSERT INTO messages (
+             owner_id, device_id, device_msg_id, sender, body_ciphertext,
+             received_at, sim_slot, direction
+           ) VALUES ($1, $2, $3, $4, $5, $6, 0, 'inbound')
+           RETURNING id`,
+          [
+            aliceId,
+            deviceId,
+            `seq-page-${i}`,
+            `+500${i}`,
+            Buffer.from(`seq-${i}`, "utf8"),
+            new Date(Date.UTC(2026, 9, 1, 0, 0, i)).toISOString(),
+          ],
+        );
+        ids.push(inserted.rows[0]!.id);
+      }
+    });
+    await streams.addMemberships({
+      ownerId: aliceId,
+      streamId,
+      items: ids.map((messageId) => ({
+        messageId,
+        matchedBy: "rule",
+        confidence: 1,
+        streamVersion: 1,
+      })),
+    });
+
+    const seen: string[] = [];
+    const seqs: number[] = [];
+    let cursor: string | null = null;
+    const maxPages = ids.length + 3;
+    for (let page = 0; page < maxPages; page += 1) {
+      const url =
+        cursor === null
+          ? `/v1/streams/${streamId}/messages?order=sequence&limit=2`
+          : `/v1/streams/${streamId}/messages?order=sequence&limit=2&cursor=${encodeURIComponent(cursor)}`;
+      const res = await app.inject({
+        method: "GET",
+        url,
+        cookies: { sms_session: aliceSession },
+      });
+      expect(res.statusCode).toBe(200);
+      const body = res.json() as {
+        messages: Array<{ id: string; membership_seq: number }>;
+        next_cursor: string;
+      };
+      expect(body.next_cursor).toBeTruthy();
+      if (body.messages.length === 0) break;
+      seen.push(...body.messages.map((m) => m.id));
+      seqs.push(...body.messages.map((m) => m.membership_seq));
+      cursor = body.next_cursor;
+    }
+    expect(seen).toEqual(ids);
+    expect(seqs).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(new Set(seen).size).toBe(ids.length);
+  });
+
+  it("GET /v1/streams/{id}/messages rejects bad and cross-mode cursors with 400 (STH-80)", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/v1/streams",
+      headers: aliceHeaders(),
+      payload: { name: "cursor modes", mode: "rules", rules_json: [] },
+    });
+    const streamId = (created.json() as { id: string }).id;
+    const encode = (payload: unknown) =>
+      Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+    const browseCursor = encode({
+      t: Date.UTC(2026, 0, 1) * 1000,
+      id: "00000000-0000-4000-8000-000000000099",
+    });
+    const resumeCursor = encode({ s: 3 });
+
+    const crossResume = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?order=sequence&cursor=${encodeURIComponent(browseCursor)}`,
+      cookies: { sms_session: aliceSession },
+    });
+    expect(crossResume.statusCode).toBe(400);
+    expect((crossResume.json() as { code: string }).code).toBe("invalid_request");
+
+    const crossBrowse = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?order=received_at&cursor=${encodeURIComponent(resumeCursor)}`,
+      cookies: { sms_session: aliceSession },
+    });
+    expect(crossBrowse.statusCode).toBe(400);
+    expect((crossBrowse.json() as { code: string }).code).toBe("invalid_request");
+
+    const badResume = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?order=sequence&cursor=${encodeURIComponent(encode({ s: -1 }))}`,
+      cookies: { sms_session: aliceSession },
+    });
+    expect(badResume.statusCode).toBe(400);
+
+    const badOrder = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?order=created_at`,
+      cookies: { sms_session: aliceSession },
+    });
+    expect(badOrder.statusCode).toBe(400);
+  });
+
+  it("concurrent membership inserts serialize; resume poll never skips (STH-80)", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/v1/streams",
+      headers: aliceHeaders(),
+      payload: { name: "resume concurrency", mode: "rules", rules_json: [] },
+    });
+    const streamId = (created.json() as { id: string }).id;
+    const deviceId = await ensureDevice();
+
+    let msg1 = "";
+    let msg2 = "";
+    await withOwner(appPool, aliceId, async (client) => {
+      for (const key of ["conc-1", "conc-2"] as const) {
+        const inserted = await client.query<{ id: string }>(
+          `INSERT INTO messages (
+             owner_id, device_id, device_msg_id, sender, body_ciphertext,
+             received_at, sim_slot, direction
+           ) VALUES ($1, $2, $3, $4, $5, now(), 0, 'inbound')
+           RETURNING id`,
+          [aliceId, deviceId, key, "+6000", Buffer.from(key, "utf8")],
+        );
+        if (key === "conc-1") msg1 = inserted.rows[0]!.id;
+        else msg2 = inserted.rows[0]!.id;
+      }
+    });
+
+    // Row-lock allocation: TxB cannot allocate until TxA commits, so a
+    // higher seq never becomes visible before a lower one (unlike BIGSERIAL).
+    const clientA = await appPool.connect();
+    const clientB = await appPool.connect();
+    try {
+      await clientA.query("BEGIN");
+      await clientA.query(`SELECT set_config('app.owner_id', $1, true)`, [aliceId]);
+      const allocA = await clientA.query<{ last_membership_seq: string }>(
+        `UPDATE streams
+         SET last_membership_seq = last_membership_seq + 1
+         WHERE id = $1
+         RETURNING last_membership_seq`,
+        [streamId],
+      );
+      expect(Number(allocA.rows[0]!.last_membership_seq)).toBe(1);
+      await clientA.query(
+        `INSERT INTO stream_membership (
+           stream_id, message_id, owner_id, matched_by, confidence, stream_version, membership_seq
+         ) VALUES ($1, $2, $3, 'rule', 1.0, 1, 1)`,
+        [streamId, msg1, aliceId],
+      );
+
+      // Poll while TxA is open: uncommitted membership must be invisible.
+      const mid = await app.inject({
+        method: "GET",
+        url: `/v1/streams/${streamId}/messages?order=sequence&limit=10`,
+        cookies: { sms_session: aliceSession },
+      });
+      expect(mid.statusCode).toBe(200);
+      expect((mid.json() as { messages: unknown[] }).messages).toEqual([]);
+
+      await clientB.query("BEGIN");
+      await clientB.query(`SELECT set_config('app.owner_id', $1, true)`, [aliceId]);
+      const allocBPromise = clientB.query<{ last_membership_seq: string }>(
+        `UPDATE streams
+         SET last_membership_seq = last_membership_seq + 1
+         WHERE id = $1
+         RETURNING last_membership_seq`,
+        [streamId],
+      );
+
+      await new Promise((r) => setTimeout(r, 50));
+      await clientA.query("COMMIT");
+
+      const allocB = await allocBPromise;
+      expect(Number(allocB.rows[0]!.last_membership_seq)).toBe(2);
+      await clientB.query(
+        `INSERT INTO stream_membership (
+           stream_id, message_id, owner_id, matched_by, confidence, stream_version, membership_seq
+         ) VALUES ($1, $2, $3, 'rule', 1.0, 1, 2)`,
+        [streamId, msg2, aliceId],
+      );
+
+      // Poll after A committed but before B commits: only seq 1.
+      const afterA = await app.inject({
+        method: "GET",
+        url: `/v1/streams/${streamId}/messages?order=sequence&limit=10`,
+        cookies: { sms_session: aliceSession },
+      });
+      const afterABody = afterA.json() as {
+        messages: Array<{ id: string; membership_seq: number }>;
+        next_cursor: string;
+      };
+      expect(afterABody.messages.map((m) => m.id)).toEqual([msg1]);
+      expect(afterABody.messages[0]?.membership_seq).toBe(1);
+
+      await clientB.query("COMMIT");
+
+      const afterB = await app.inject({
+        method: "GET",
+        url: `/v1/streams/${streamId}/messages?order=sequence&limit=10&cursor=${encodeURIComponent(afterABody.next_cursor)}`,
+        cookies: { sms_session: aliceSession },
+      });
+      const afterBBody = afterB.json() as {
+        messages: Array<{ id: string; membership_seq: number }>;
+      };
+      expect(afterBBody.messages.map((m) => m.id)).toEqual([msg2]);
+      expect(afterBBody.messages[0]?.membership_seq).toBe(2);
+    } finally {
+      try {
+        await clientA.query("ROLLBACK");
+      } catch {
+        /* already committed */
+      }
+      try {
+        await clientB.query("ROLLBACK");
+      } catch {
+        /* already committed */
+      }
+      clientA.release();
+      clientB.release();
+    }
   });
 });

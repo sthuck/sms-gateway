@@ -44,9 +44,10 @@ notifications to the grantee, and sending invite emails.
   only today (`requireOwnerWriteAuth`), so PATs cannot read streams yet.
 * **Agents:** `agent_clients` / `agent_grants` tables exist but the code is
   still backlog (STH-26/27); the MCP server is a stub ([STH-34](https://linear.app/sthuck/issue/STH-34/mcp-server-list-streams-get-stream-messages-search-stream)).
-* **Cursors:** stream messages are ordered by the message's `received_at`.
-  [STH-80](https://linear.app/sthuck/issue/STH-80/stream-resume-cursor-order-by-membership-sequence-not-message-received) adds a resume cursor based on a per-membership sequence, so a client
-  polling for new messages does not miss late-uploaded or reclassified ones.
+* **Cursors:** browse order is the message's `received_at`. Resume/poll uses
+  `order=sequence` on commit-ordered `stream_membership.membership_seq`
+  ([STH-80](https://linear.app/sthuck/issue/STH-80/stream-resume-cursor-order-by-membership-sequence-not-message-received)), so a client polling for new messages does not miss
+  late-uploaded or reclassified ones.
 * **Audit:** `audit_log` (owner-scoped; actor `user|device|agent`). Only token
   create/revoke write to it today; the audit UI is [STH-30](https://linear.app/sthuck/issue/STH-30/audit-log-write-path-ui-and-one-click-revoke).
 * **No mail infrastructure** and no usernames: users are identified by OIDC

@@ -32,7 +32,7 @@ info:
     yet implemented. `x-planned-pat: STH-NN` marks a documented `bearerAuth`
     alternative that is not live yet (session/JWT still work). Contract
     tests skip those until the named ticket lands.
-  version: 0.8.0
+  version: 0.9.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -726,13 +726,29 @@ paths:
         If the caller owns the stream: messages linked via `stream_membership`
         under the caller's RLS, including device / SIM / match metadata.
         If the caller has an `active` share: served through the shared-read
-        path; each message includes `id`, `sender`, `body`, `received_at`, and
-        `direction` only (no device, SIM, or match confidence). Cursor
-        pagination on `(received_at, id)` descending (opaque keyset `cursor`,
-        microsecond precision) for both paths. Unknown, foreign, pending,
-        declined, revoked, and expired shares all return the same `404`.
-        Owner PATs (`bearerAuth`) are accepted (read-only) once STH-73 lands.
-        Shared streams do not support body search in v1.
+        path; each message includes `id`, `sender`, `body`, `received_at`,
+        `direction`, and `membership_seq` only (no device, SIM, or match
+        confidence).
+
+        Two order modes (STH-80):
+
+        - `order=received_at` (default): newest-first browse on
+          `(received_at, id)` descending with opaque keyset `cursor`
+          (microsecond precision). `next_cursor` is null at end of results.
+        - `order=sequence`: ascending resume/poll on commit-ordered
+          `membership_seq`. Pass the previous page's `next_cursor` as
+          `cursor` (exclusive lower bound). `next_cursor` is always set so
+          a client can poll forever; an empty page means caught up.
+          Late-uploaded and reclassified memberships appear after the
+          cursor because sequence is allocated when the message joins the
+          stream, not from `received_at`.
+
+        Cursor payloads differ by mode; using a browse cursor with
+        `order=sequence` (or the reverse) returns `400 invalid_request`.
+        Unknown, foreign, pending, declined, revoked, and expired shares
+        all return the same `404`. Owner PATs (`bearerAuth`) are accepted
+        (read-only) once STH-73 lands. Shared streams do not support body
+        search in v1.
       x-planned-pat: STH-73
       security:
         - sessionCookie: []
@@ -753,12 +769,24 @@ paths:
             minimum: 1
             maximum: 200
             default: 50
+        - name: order
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [received_at, sequence]
+            default: received_at
+          description: |
+            `received_at` = newest-first browse. `sequence` = ascending
+            membership-sequence resume for agent/MCP polling.
         - name: cursor
           in: query
           required: false
           schema:
             type: string
-            description: Opaque cursor from a previous `next_cursor`
+            description: |
+              Opaque cursor from a previous `next_cursor`. Shape depends on
+              `order`; cross-mode cursors are rejected with 400.
       responses:
         "200":
           description: Stream message page
@@ -768,7 +796,7 @@ paths:
                 $ref: "#/components/schemas/StreamMessageList"
               examples:
                 owned:
-                  summary: Owner stream message page
+                  summary: Owner stream message page (browse)
                   value:
                     messages:
                       - id: 018f3c2a-9b4d-7e21-a456-426614174010
@@ -781,8 +809,28 @@ paths:
                         matched_by: rule
                         confidence: null
                         stream_version: 2
+                        membership_seq: 42
                     next_cursor: null
                     limit: 50
+                    order: received_at
+                resume:
+                  summary: Resume/poll page (order=sequence)
+                  value:
+                    messages:
+                      - id: 018f3c2a-9b4d-7e21-a456-426614174011
+                        sender: "+15559876"
+                        body: "Late upload OTP 991122"
+                        received_at: "2026-11-17T08:00:00.000Z"
+                        device_id: 018f3c2a-9b4d-7e21-a456-426614174020
+                        sim_slot: 0
+                        direction: inbound
+                        matched_by: rule
+                        confidence: null
+                        stream_version: 2
+                        membership_seq: 43
+                    next_cursor: eyJzIjo0M30
+                    limit: 50
+                    order: sequence
                 shared:
                   summary: Shared-stream message page (reduced fields)
                   value:
@@ -792,8 +840,10 @@ paths:
                         body: "Your code is 482913"
                         received_at: "2026-11-18T09:46:00.000Z"
                         direction: inbound
+                        membership_seq: 42
                     next_cursor: null
                     limit: 50
+                    order: received_at
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
@@ -1630,14 +1680,15 @@ components:
       additionalProperties: false
       description: |
         Owned-stream pages include device, SIM, and match metadata. Shared-
-        stream pages include only `id`, `sender`, `body`, `received_at`, and
-        `direction` (other properties omitted).
+        stream pages include only `id`, `sender`, `body`, `received_at`,
+        `direction`, and `membership_seq` (other properties omitted).
       required:
         - id
         - sender
         - body
         - received_at
         - direction
+        - membership_seq
       properties:
         id:
           type: string
@@ -1670,11 +1721,21 @@ components:
           type: integer
           minimum: 1
           description: Owned streams only; omitted on shared-stream pages.
+        membership_seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: |
+            Commit-ordered per-stream sequence assigned when the message
+            joined this stream (STH-80). Stable for resume/poll cursors;
+            re-adds after removal receive a new value. Returned on owned and
+            shared pages (Phase 7 `shared_stream_page` will expose the same
+            column).
 
     StreamMessageList:
       type: object
       additionalProperties: false
-      required: [messages, next_cursor, limit]
+      required: [messages, next_cursor, limit, order]
       properties:
         messages:
           type: array
@@ -1682,10 +1743,18 @@ components:
             $ref: "#/components/schemas/StreamMessage"
         next_cursor:
           type: [string, "null"]
+          description: |
+            Opaque page cursor. Null only for `order=received_at` when no
+            further browse pages remain. For `order=sequence`, always set
+            so clients can poll forever.
         limit:
           type: integer
           minimum: 1
           maximum: 200
+        order:
+          type: string
+          enum: [received_at, sequence]
+          description: Echo of the effective list order for this page.
 
     ShareStatus:
       type: string

@@ -19,6 +19,8 @@ export type UpdateStreamPatch = {
 
 export type StreamMatchedBy = "rule" | "ai";
 
+export type StreamMessageOrder = "received_at" | "sequence";
+
 export type StreamMessageRecord = {
   id: string;
   sender: string;
@@ -33,18 +35,50 @@ export type StreamMessageRecord = {
   matchedBy: StreamMatchedBy;
   confidence: number | null;
   streamVersion: number;
+  /** Commit-ordered per-stream membership sequence (STH-80). */
+  membershipSeq: number;
 };
 
-export type ListStreamMessagesInput = {
+export type ListStreamMessagesBrowseInput = {
   ownerId: string;
   streamId: string;
   limit: number;
+  order: "received_at";
   cursor?: StreamMessageCursor;
 };
+
+export type ListStreamMessagesResumeInput = {
+  ownerId: string;
+  streamId: string;
+  limit: number;
+  order: "sequence";
+  /** Exclusive lower bound on membership_seq; omit to start from the beginning. */
+  afterSeq?: number;
+};
+
+export type ListStreamMessagesInput = ListStreamMessagesBrowseInput | ListStreamMessagesResumeInput;
 
 export type ListStreamMessagesResult = {
   /** `null` when the stream is absent under RLS (caller maps to 404). */
   messages: StreamMessageRecord[] | null;
+};
+
+export type AddStreamMembershipItem = {
+  messageId: string;
+  matchedBy: StreamMatchedBy;
+  confidence: number | null;
+  streamVersion: number;
+};
+
+export type AddStreamMembershipsInput = {
+  ownerId: string;
+  streamId: string;
+  items: AddStreamMembershipItem[];
+};
+
+export type AddStreamMembershipsResult = {
+  /** Assigned membership_seq values, same order as `items`. */
+  membershipSeqs: number[];
 };
 
 /**
@@ -66,9 +100,27 @@ export type StreamRepository = {
   }): Promise<Stream | null>;
   delete(ownerId: string, streamId: string): Promise<boolean>;
   /**
-   * Messages belonging to the stream via `stream_membership`, ordered by
-   * `messages.received_at DESC, messages.id DESC`. Returns `messages: null`
-   * when the stream is not visible to the owner.
+   * Messages belonging to the stream via `stream_membership`.
+   * - `order: "received_at"` → `messages.received_at DESC, messages.id DESC`
+   * - `order: "sequence"` → `stream_membership.membership_seq ASC` (resume)
+   * Returns `messages: null` when the stream is not visible to the owner.
    */
   listMessages(input: ListStreamMessagesInput): Promise<ListStreamMessagesResult>;
+  /**
+   * Insert membership rows with commit-ordered `membership_seq` values.
+   * Allocates from `streams.last_membership_seq` in the same transaction
+   * (row lock serializes writers per stream until commit). Returns `null`
+   * when the stream is absent. Re-adding a previously removed message must
+   * call this again so it receives a new sequence.
+   */
+  addMemberships(input: AddStreamMembershipsInput): Promise<AddStreamMembershipsResult | null>;
+  /**
+   * Remove a membership row (e.g. before reclassify re-add). Returns false
+   * when the stream or membership is absent under RLS.
+   */
+  removeMembership(input: {
+    ownerId: string;
+    streamId: string;
+    messageId: string;
+  }): Promise<boolean>;
 };
