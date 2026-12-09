@@ -32,7 +32,7 @@ info:
     yet implemented. `x-planned-pat: STH-NN` marks a documented `bearerAuth`
     alternative that is not live yet (session/JWT still work). Contract
     tests skip those until the named ticket lands.
-  version: 0.13.0
+  version: 0.14.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -503,7 +503,8 @@ paths:
                         mode: rules
                         rules_json:
                           - type: body_keyword
-                            value: OTP
+                            match: any
+                            keywords: [OTP]
                         ai_prompt: null
                         version: 2
                         backfill_status: completed
@@ -532,8 +533,11 @@ paths:
       summary: Create a stream definition
       description: |
         Creates a stream with `mode` `rules` | `ai` | `hybrid`. `rules_json`
-        is validated server-side (field-pathed errors). AI fields are accepted
-        but inactive until Phase 5. Initial `version` is 1.
+        is validated server-side (field-pathed errors). For `rules` and
+        `hybrid`, `rules_json` must be a non-empty array; empty `and`/`or`
+        groups are also rejected (`errors[{path:"rules"}]`). Mode `ai` may
+        omit `rules_json` or pass `[]` (AI matching is Phase 5). Initial
+        `version` is 1.
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -593,7 +597,8 @@ paths:
                     mode: rules
                     rules_json:
                       - type: body_keyword
-                        value: OTP
+                        match: any
+                        keywords: [OTP]
                     ai_prompt: null
                     version: 2
                     backfill_status: completed
@@ -627,8 +632,10 @@ paths:
       description: |
         Name-only updates do not bump `version`. Changes to `mode`,
         `rules_json`, or `ai_prompt` increment `version` and enqueue
-        `stream.reclassify` in the same transaction. Other owners' streams
-        return `404 not_found` (RLS).
+        `stream.reclassify` in the same transaction. Setting `rules_json` to
+        `[]` (or an empty `and`/`or` group) is rejected for `rules` /
+        `hybrid` streams with `errors[{path:"rules"}]`. Other owners'
+        streams return `404 not_found` (RLS).
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -1369,7 +1376,8 @@ components:
       description: |
         Discriminated by `type`. Leaf rules: sender_equals, sender_prefix,
         sender_regex, body_keyword, body_regex, device, sim_slot. Groups:
-        and, or (nested). Regex patterns are ReDoS-checked server-side.
+        and, or (nested) — empty groups are rejected. Regex patterns are
+        ReDoS-checked server-side.
       additionalProperties: true
       required: [type]
       properties:
@@ -1577,6 +1585,10 @@ components:
           $ref: "#/components/schemas/StreamMode"
         rules_json:
           type: array
+          description: |
+            Non-empty for `mode` `rules` or `hybrid`. Empty arrays and empty
+            `and`/`or` groups are rejected with `errors[{path:"rules"}]`.
+            Mode `ai` may omit this field or pass `[]`.
           items:
             $ref: "#/components/schemas/StreamRule"
         ai_prompt:
@@ -1595,6 +1607,10 @@ components:
           $ref: "#/components/schemas/StreamMode"
         rules_json:
           type: array
+          description: |
+            Non-empty when the stream's effective mode is `rules` or `hybrid`.
+            Empty arrays and empty `and`/`or` groups are rejected with
+            `errors[{path:"rules"}]`. Mode `ai` may set `[]`.
           items:
             $ref: "#/components/schemas/StreamRule"
         ai_prompt:
@@ -2092,6 +2108,17 @@ components:
                 errors:
                   - path: rules_json[0].pattern
                     message: invalid regular expression
+            emptyStreamRules:
+              value:
+                type: https://sms-gateway.example/problems/invalid_request
+                title: Invalid request
+                status: 400
+                detail: "rules: must not be empty"
+                code: invalid_request
+                retryable: false
+                errors:
+                  - path: rules
+                    message: must not be empty
     NotFound:
       description: |
         Resource not found for this principal. Stream and share routes use a

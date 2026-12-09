@@ -32,7 +32,7 @@ export type OrGroup = { type: "or"; rules: StreamRule[] };
 
 /**
  * One node in `rules_json`. Top-level `rules_json` is an array of these
- * (implicit AND for evaluation in a later ticket). Groups nest via `and`/`or`.
+ * (implicit AND). Empty arrays and empty `and`/`or` groups match nothing.
  */
 export type StreamRule =
   | SenderEqualsRule

@@ -74,8 +74,8 @@ export class NoopAiEvaluator implements AiEvaluator {
 
 /**
  * Pipeline: rules first (for `rules` / `hybrid`), then AI candidates
- * (for `ai` / unmatched `hybrid`). `mode: "ai"` skips the rules stage so an
- * empty `rules_json` does not vacuous-match every message.
+ * (for `ai` / unmatched `hybrid`). `mode: "ai"` skips the rules stage.
+ * Empty `rules_json` matches nothing at the rules stage (STH-104).
  */
 export async function evaluateStreamPipeline(
   stream: StreamEvalTarget,

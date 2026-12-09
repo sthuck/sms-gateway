@@ -136,9 +136,9 @@ describe("stream rule evaluator", () => {
     );
   });
 
-  it("top-level array is implicit AND; empty matches all", () => {
+  it("top-level array is implicit AND; empty matches nothing", () => {
     expect(evaluateRules([], msg(), compileSafeRegex)).toEqual({
-      matched: true,
+      matched: false,
       matchedRule: null,
     });
     const prepared = prepareRules(
@@ -154,6 +154,19 @@ describe("stream rule evaluator", () => {
       path: "rules_json",
       type: "and",
     });
+  });
+
+  it("empty and/or groups match nothing", () => {
+    const emptyAnd = prepareRules(
+      [{ type: "and", rules: [] } as unknown as StreamRule],
+      compileSafeRegex,
+    );
+    expect(evaluatePrepared(emptyAnd, msg()).matched).toBe(false);
+    const emptyOr = prepareRules(
+      [{ type: "or", rules: [] } as unknown as StreamRule],
+      compileSafeRegex,
+    );
+    expect(evaluatePrepared(emptyOr, msg()).matched).toBe(false);
   });
 
   it("bodySnippet truncates", () => {

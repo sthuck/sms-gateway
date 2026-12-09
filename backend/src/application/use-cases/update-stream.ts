@@ -1,6 +1,8 @@
 import { StreamError } from "../../domain/stream/errors.js";
 import {
+  emptyRulesFieldError,
   formatRuleIssues,
+  modeRequiresNonEmptyRules,
   validateAiPrompt,
   validateRulesJson,
   validateStreamMode,
@@ -83,6 +85,29 @@ export class UpdateStream {
         });
       }
       patch.aiPrompt = input.aiPrompt as string | null;
+    }
+
+    if (hasRules && (patch.rulesJson as StreamRule[]).length === 0) {
+      let mode = patch.mode;
+      if (mode === undefined) {
+        try {
+          const current = await this.deps.streams.findById(input.ownerId, input.streamId);
+          if (!current) {
+            throw new StreamError("not_found", 404, "Stream not found");
+          }
+          mode = current.mode;
+        } catch (err) {
+          if (isInfrastructureError(err) || err instanceof InfrastructureError) throw err;
+          if (err instanceof StreamError) throw err;
+          throw InfrastructureError.wrap(err, "stream update failed");
+        }
+      }
+      if (modeRequiresNonEmptyRules(mode)) {
+        const issue = emptyRulesFieldError();
+        throw new StreamError("invalid_request", 400, formatRuleIssues([issue]), {
+          errors: [issue],
+        });
+      }
     }
 
     try {

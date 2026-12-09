@@ -1,6 +1,8 @@
 import { StreamError } from "../../domain/stream/errors.js";
 import {
+  emptyRulesFieldError,
   formatRuleIssues,
+  modeRequiresNonEmptyRules,
   validateAiPrompt,
   validateRulesJson,
   validateStreamMode,
@@ -46,6 +48,12 @@ export class CreateStream {
     if (!rules.ok) {
       throw new StreamError("invalid_request", 400, formatRuleIssues(rules.issues), {
         errors: rules.issues,
+      });
+    }
+    if (modeRequiresNonEmptyRules(input.mode) && rules.value.length === 0) {
+      const issue = emptyRulesFieldError();
+      throw new StreamError("invalid_request", 400, formatRuleIssues([issue]), {
+        errors: [issue],
       });
     }
 

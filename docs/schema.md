@@ -377,6 +377,18 @@ removed from the stream allocates a **new** sequence (delete then insert).
 Browse listing (`order=received_at`) still uses `messages.received_at`;
 agent/MCP resume uses `order=sequence` on `membership_seq ASC`.
 
+## Empty `rules_json` backfill (STH-104)
+
+`streams` has no inactive/paused column. Historical `mode` `rules` /
+`hybrid` rows with `rules_json = '[]'::jsonb` are not deleted and their
+existing `stream_membership` rows are left in place.
+
+After STH-104 the rule evaluator treats `[]` (and empty `and`/`or` groups)
+as matching nothing, so those streams stop collecting new messages without a
+data migration. Operators who want a clean definition should PATCH a
+non-empty rule set (or delete the stream) via the owner API. Mode `ai`
+streams may keep `[]`.
+
 ## Indexes (selected)
 
 - `messages (owner_id, received_at DESC)`
