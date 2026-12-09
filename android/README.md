@@ -143,6 +143,47 @@ Prism validates request **shape** only; it does not verify ES256 signatures
 same example payloads and `application/problem+json` errors as the spec.
 
 
+## Debugging capture (STH-117)
+
+End-to-end SMS capture/upload diagnostics use a shared logcat tag prefix
+`SmsGw/` (`SmsGw/Receiver`, `SmsGw/Mapper`, `SmsGw/Queue`, `SmsGw/Work`,
+`SmsGw/Upload`, `SmsGw/App` + `SmsGw/Keepalive`). Bodies, `device_msg_id`,
+and `contentKey` are never logged. Correlation uses a pre-insert `corr=` UUID
+and the Room SQLite `rowId=` after insert. Senders go through `SenderMask`:
+every run of **5+** digits becomes `***` + last 4 (e.g. `Bank1234567` →
+`Bank***4567`, `5551234567@txt.att.net` → `***4567@txt.att.net`); short codes
+with **4 or fewer** digits stay as-is. DEBUG/VERBOSE are gated off in release
+(`BuildConfig.DEBUG`); body-free INFO/WARN/ERROR remain.
+
+```bash
+# Whole pipeline
+adb logcat -s 'SmsGw/*'
+
+# Or grep if your logcat build lacks -s globbing
+adb logcat | grep SmsGw/
+```
+
+Example receive → upload (debug build):
+
+```
+I SmsGw/App: start versionName=… permissionsGranted=true …
+I SmsGw/Receiver: onReceive action=android.provider.Telephony.SMS_RECEIVED format=3gpp rawPduCount=1 simSlot=0 subscription=2
+D SmsGw/Mapper: reassemble parts=1 simSlot=0
+D SmsGw/Mapper: Joined 1 part(s) sender=***4567 bodyLen=18 receivedAt=2026-12-09T20:00:00Z
+D SmsGw/Receiver: Enqueue assembled corr=a1b2c3d4-… sender=***4567 bodyLen=18 simSlot=0
+D SmsGw/Queue: Inserting corr=a1b2c3d4-… sender=***4567 bodyLen=18 ordinal=0
+I SmsGw/Queue: Insert OK rowId=1 corr=a1b2c3d4-… ordinal=0 sender=***4567 bodyLen=18
+I SmsGw/Work: Enqueue upload work name=sms_gateway_message_upload policy=REPLACE initialDelayMs=0
+I SmsGw/Work: Upload worker start id=… attempt=0
+I SmsGw/Upload: Batch upload size=1 rowIds=[1]
+I SmsGw/Upload: Batch HTTP 200 results=1
+I SmsGw/Work: Upload worker finish outcome=success pass=Idle
+```
+
+After installing the app and granting SMS permissions, inject a test SMS and
+follow the tags from `Receiver` → `Mapper` → `Queue` → `Work` → `Upload`.
+A permission drop or skipped PDU part logs at **WARN**.
+
 ## Testing incoming SMS on the emulator
 
 Install the dev build, open the app, and grant **Receive SMS** and **Read SMS**

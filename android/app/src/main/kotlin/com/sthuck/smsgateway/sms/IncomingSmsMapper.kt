@@ -1,5 +1,8 @@
 package com.sthuck.smsgateway.sms
 
+import com.sthuck.smsgateway.logging.SenderMask
+import com.sthuck.smsgateway.logging.SmsGwLog
+import com.sthuck.smsgateway.logging.SmsGwTags
 import com.sthuck.smsgateway.upload.UploadDefaults
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
@@ -127,11 +130,22 @@ object IncomingSmsMapper {
      * senders are kept as-is.
      */
     fun reassemble(parts: List<SmsPduPart>, simSlot: Int?): List<AssembledSms> {
+        SmsGwLog.d(
+            SmsGwTags.MAPPER,
+            "reassemble parts=${parts.size} simSlot=${mapSimSlot(simSlot) ?: "null"}",
+        )
         val slot = mapSimSlot(simSlot)
         val groups = LinkedHashMap<String, MutableList<SmsPduPart>>()
-        for (part in parts) {
-            val sender = part.originatingAddress ?: continue
-            if (sender.isEmpty()) continue
+        for ((index, part) in parts.withIndex()) {
+            val sender = part.originatingAddress
+            if (sender.isNullOrEmpty()) {
+                SmsGwLog.w(
+                    SmsGwTags.MAPPER,
+                    "Skipping part[$index]: blank originating address " +
+                        "bodyLen=${unicodeLength(part.body)} tsMs=${part.timestampMillis}",
+                )
+                continue
+            }
             groups.getOrPut(sender) { mutableListOf() }.add(part)
         }
         return groups.map { (rawSender, group) ->
@@ -139,6 +153,11 @@ object IncomingSmsMapper {
             val body = group.joinToString(separator = "") { it.body }
             val sender = clipSender(rawSender)
             val seconds = timestampSeconds(first.timestampMillis)
+            SmsGwLog.d(
+                SmsGwTags.MAPPER,
+                "Joined ${group.size} part(s) sender=${SenderMask.mask(sender)} " +
+                    "bodyLen=${unicodeLength(body)} receivedAt=${formatReceivedAt(first.timestampMillis)}",
+            )
             AssembledSms(
                 sender = sender,
                 body = body,

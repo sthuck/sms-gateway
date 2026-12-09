@@ -82,6 +82,10 @@ interface QueuedMessageDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(message: QueuedMessageEntity): Long
 
+    /** SQLite `rowid` for log correlation (never log device_msg_id). */
+    @Query("SELECT rowid FROM queued_messages WHERE deviceMsgId = :deviceMsgId LIMIT 1")
+    suspend fun sqliteRowId(deviceMsgId: String): Long?
+
     @Query("DELETE FROM queued_messages WHERE deviceMsgId = :deviceMsgId")
     suspend fun deleteById(deviceMsgId: String)
 
