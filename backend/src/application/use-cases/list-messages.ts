@@ -17,14 +17,21 @@ import type {
   MessageRecord,
   MessageRepository,
 } from "../../ports/outbound/message-repository.js";
+import {
+  MAX_MESSAGE_SEARCH_QUERY_LEN,
+  MAX_MESSAGE_SEARCH_SCAN,
+  MESSAGE_SEARCH_BUDGET_MS,
+  resolveBodySearchPage,
+  scanDecryptFilter,
+} from "../body-search.js";
 
 export const DEFAULT_MESSAGES_LIMIT = 50;
 export const MAX_MESSAGES_LIMIT = 200;
-/** Max ciphertext rows fetched+decrypted per request when `q` is set (ADR 0002). */
-export const MAX_MESSAGE_SEARCH_SCAN = 500;
-/** Wall-clock budget for decrypt-then-filter when `q` is set. */
-export const MESSAGE_SEARCH_BUDGET_MS = 2_000;
-export const MAX_MESSAGE_SEARCH_QUERY_LEN = 200;
+export {
+  MAX_MESSAGE_SEARCH_SCAN,
+  MESSAGE_SEARCH_BUDGET_MS,
+  MAX_MESSAGE_SEARCH_QUERY_LEN,
+} from "../body-search.js";
 
 export type ListMessagesDeps = {
   messages: MessageRepository;
@@ -140,49 +147,35 @@ export class ListMessages {
       if (cursor) listInput.cursor = cursor;
 
       const rows = await this.deps.messages.list(listInput);
-      const matched: OwnerMessageDto[] = [];
-      let lastScanned: MessageRecord | undefined;
-      let hitBudget = false;
-      const startedAt = Date.now();
-
-      for (const row of rows) {
-        if (hasText && Date.now() - startedAt >= budgetMs) {
-          hitBudget = true;
-          break;
-        }
-        lastScanned = row;
-        const body = await this.decodeRow(input.ownerId, row);
-        if (hasText && !body.toLowerCase().includes(qLower)) {
-          continue;
-        }
-        matched.push(toDto(row, body));
-        if (matched.length > limit) {
-          break;
-        }
-      }
-
-      const page = matched.length > limit ? matched.slice(0, limit) : matched;
-      const hitScanCap = hasText && !hitBudget && rows.length === maxScan;
-      const hasMoreMatches = matched.length > limit;
-      const hitCap = hitScanCap || hitBudget;
-      const hasMore = hasMoreMatches || hitCap;
+      const scan = await scanDecryptFilter({
+        rows,
+        limit,
+        qLower,
+        budgetMs,
+        decode: (row) => this.decodeRow(input.ownerId, row),
+        toMatch: (row, body) => toDto(row, body),
+      });
+      const hitScanCap = hasText && !scan.hitBudget && rows.length === maxScan;
+      const { page, cursorSource } = resolveBodySearchPage({
+        matched: scan.matched,
+        lastScanned: scan.lastScanned,
+        hitBudget: scan.hitBudget,
+        hitScanCap,
+        limit,
+        hasText,
+      });
 
       let nextCursor: string | null = null;
-      if (hasMore) {
-        if (page.length > 0 && hasMoreMatches) {
-          const last = page[page.length - 1]!;
-          nextCursor = encodeMessageCursor({ t: last.receivedAtUs, id: last.id });
-        } else if (hitCap && lastScanned) {
-          // Continue past the scanned window so the client can resume without
-          // re-decrypting the same candidates (never 5xx on the cost cap).
-          nextCursor = encodeMessageCursor({
-            t: lastScanned.receivedAtUs,
-            id: lastScanned.id,
-          });
-        } else if (page.length > 0) {
-          const last = page[page.length - 1]!;
-          nextCursor = encodeMessageCursor({ t: last.receivedAtUs, id: last.id });
-        }
+      if (cursorSource?.kind === "match") {
+        nextCursor = encodeMessageCursor({
+          t: cursorSource.match.receivedAtUs,
+          id: cursorSource.match.id,
+        });
+      } else if (cursorSource?.kind === "scanned") {
+        nextCursor = encodeMessageCursor({
+          t: cursorSource.row.receivedAtUs,
+          id: cursorSource.row.id,
+        });
       }
 
       return { messages: page, nextCursor, limit };

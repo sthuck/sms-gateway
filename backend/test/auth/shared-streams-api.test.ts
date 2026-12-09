@@ -510,6 +510,115 @@ describe.skipIf(!migratorOk)("shared stream reads (STH-73)", () => {
     expect(carolId).toBeTruthy();
   });
 
+  it("owner session and PAT can search stream messages with q (STH-91)", async () => {
+    const aliceToken = await app.inject({
+      method: "POST",
+      url: "/v1/tokens",
+      headers: await headersFor(aliceSession, aliceCsrf),
+      payload: { name: "alice-search-pat" },
+    });
+    expect(aliceToken.statusCode).toBe(201);
+    const alicePat = (aliceToken.json() as { token: string }).token;
+
+    for (const auth of [
+      { headers: await headersFor(aliceSession, aliceCsrf), label: "session" },
+      { headers: { authorization: `Bearer ${alicePat}` }, label: "pat" },
+    ]) {
+      const res = await app.inject({
+        method: "GET",
+        url: `/v1/streams/${streamId}/messages?q=OTP&limit=10`,
+        headers: auth.headers,
+      });
+      expect(res.statusCode, auth.label).toBe(200);
+      expectOpenApiResponse(userApi, "/v1/streams/{id}/messages", "get", res, {
+        status: 200,
+        contentType: "application/json",
+      });
+      const body = res.json() as { messages: Array<{ body: string }> };
+      expect(body.messages.map((m) => m.body).sort()).toEqual(["OTP one", "OTP three", "OTP two"]);
+    }
+  });
+
+  it("shared grantee with q gets search_not_supported_for_shared_stream (uniform)", async () => {
+    const withMatch = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?q=OTP`,
+      headers: await headersFor(bobSession, bobCsrf),
+    });
+    const withoutMatch = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?q=nomatch-zzzz`,
+      headers: await headersFor(bobSession, bobCsrf),
+    });
+    expect(withMatch.statusCode).toBe(400);
+    expect(withoutMatch.statusCode).toBe(400);
+    const matchBody = withMatch.json() as { code: string; detail: string; status: number };
+    const noMatchBody = withoutMatch.json() as { code: string; detail: string; status: number };
+    expect(matchBody.code).toBe("search_not_supported_for_shared_stream");
+    expect(noMatchBody.code).toBe("search_not_supported_for_shared_stream");
+    expect(matchBody).toEqual(noMatchBody);
+
+    const patMatch = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?q=OTP`,
+      headers: { authorization: `Bearer ${bobPat}` },
+    });
+    expect(patMatch.statusCode).toBe(400);
+    expect((patMatch.json() as { code: string }).code).toBe(
+      "search_not_supported_for_shared_stream",
+    );
+  });
+
+  it("non-member with q gets the same 404 as without q (STH-91)", async () => {
+    const withoutQ = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages`,
+      headers: await headersFor(carolSession, carolCsrf),
+    });
+    const withQ = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?q=OTP`,
+      headers: await headersFor(carolSession, carolCsrf),
+    });
+    expectAuthProblem(userApi, "/v1/streams/{id}/messages", "get", withoutQ, 404);
+    expect(withQ.statusCode).toBe(404);
+    expect((withQ.json() as { code: string }).code).toBe("not_found");
+    expect(withQ.body).toBe(withoutQ.body);
+  });
+
+  it("rejects q validation boundaries and repeated q with 400 (not 5xx)", async () => {
+    const tooLong = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?q=${"a".repeat(201)}`,
+      headers: await headersFor(aliceSession, aliceCsrf),
+    });
+    expectAuthProblem(userApi, "/v1/streams/{id}/messages", "get", tooLong, 400);
+    expect(
+      (tooLong.json() as { errors?: Array<{ path: string }> }).errors?.some((e) => e.path === "q"),
+    ).toBe(true);
+
+    const atMax = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?q=${"a".repeat(200)}`,
+      headers: await headersFor(aliceSession, aliceCsrf),
+    });
+    expect(atMax.statusCode).toBe(200);
+
+    const repeated = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?q=a&q=b`,
+      headers: await headersFor(aliceSession, aliceCsrf),
+    });
+    expectAuthProblem(userApi, "/v1/streams/{id}/messages", "get", repeated, 400);
+
+    const nulQ = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?q=${encodeURIComponent("x\u0000y")}`,
+      headers: await headersFor(aliceSession, aliceCsrf),
+    });
+    expectAuthProblem(userApi, "/v1/streams/{id}/messages", "get", nulQ, 400);
+  });
+
   it("after revoke, next reads return uniform 404 including with an old cursor (session and PAT)", async () => {
     const page = await app.inject({
       method: "GET",

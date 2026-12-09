@@ -20,6 +20,7 @@ import { DEFAULT_PREVIEW_LIMIT } from "../../application/use-cases/preview-strea
 import { requireOwnerReadAuth, requireOwnerWriteAuth } from "./auth-plugin.js";
 import { mapShareError, mapStreamError } from "./stream-plugin.js";
 import { sendProblem } from "./problems.js";
+import { listStreamMessagesQuerySchema, sendInvalidQuery } from "./query-params.js";
 
 function clientIp(request: FastifyRequest): string | null {
   const ip = request.ip?.trim();
@@ -419,7 +420,11 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
         });
       }
       const { id } = request.params as { id: string };
-      const query = request.query as { limit?: string; cursor?: string; order?: string };
+      const parsedQuery = listStreamMessagesQuerySchema.safeParse(request.query);
+      if (!parsedQuery.success) {
+        return sendInvalidQuery(reply, `/v1/streams/${id}/messages`, parsedQuery);
+      }
+      const query = parsedQuery.data;
       const listInput: {
         ownerId: string;
         streamId: string;
@@ -427,6 +432,7 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
         cursor?: string;
         order?: "received_at" | "sequence";
         clientIp: string | null;
+        q?: string;
       } = {
         ownerId: request.ownerId!,
         streamId: id,
@@ -434,6 +440,7 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
       };
       if (query.limit !== undefined) listInput.limit = Number(query.limit);
       if (query.cursor !== undefined) listInput.cursor = query.cursor;
+      if (query.q !== undefined) listInput.q = query.q;
       if (query.order !== undefined) {
         if (query.order !== "received_at" && query.order !== "sequence") {
           return sendProblem(

@@ -19,9 +19,17 @@ import type { ShareReadRateLimiter } from "../../ports/outbound/share-read-rate-
 import type {
   StreamMatchedBy,
   StreamMessageOrder,
+  StreamMessageRecord,
   StreamRepository,
 } from "../../ports/outbound/stream-repository.js";
 import type { MessageDirection } from "../../domain/message/types.js";
+import {
+  MAX_MESSAGE_SEARCH_QUERY_LEN,
+  MAX_MESSAGE_SEARCH_SCAN,
+  MESSAGE_SEARCH_BUDGET_MS,
+  resolveBodySearchPage,
+  scanDecryptFilter,
+} from "../body-search.js";
 
 export const DEFAULT_STREAM_MESSAGES_LIMIT = 50;
 export const MAX_STREAM_MESSAGES_LIMIT = 200;
@@ -33,6 +41,10 @@ export type ListStreamMessagesDeps = {
   shares: ShareRepository;
   bodyCodec: BodyCodec;
   shareReadRateLimiter: ShareReadRateLimiter;
+  /** Test override for `MAX_MESSAGE_SEARCH_SCAN`. */
+  maxSearchScan?: number;
+  /** Test override for `MESSAGE_SEARCH_BUDGET_MS`. */
+  searchBudgetMs?: number;
 };
 
 export type ListStreamMessagesInput = {
@@ -44,6 +56,11 @@ export type ListStreamMessagesInput = {
   cursor?: string;
   /** Client IP for shared-page audit; null omits. */
   clientIp?: string | null;
+  /**
+   * Case-insensitive substring match on decrypted body (owner streams only).
+   * Same scan-budget semantics as `GET /v1/messages?q=` (ADR 0002).
+   */
+  q?: string;
 };
 
 export type StreamMessageDto = {
@@ -58,6 +75,8 @@ export type StreamMessageDto = {
   confidence: number | null;
   streamVersion: number;
   membershipSeq: number;
+  /** Full Postgres precision for browse cursors after a search scan. */
+  receivedAtUs: number;
 };
 
 /** Whitelisted fields for shared-stream pages (no device / SIM / match meta). */
@@ -117,11 +136,34 @@ export class ListStreamMessages {
       });
     }
 
+    if (input.q !== undefined && typeof input.q !== "string") {
+      throw new StreamError("invalid_request", 400, "q must be a single string value", {
+        errors: [{ path: "q", message: "must be a single string value" }],
+      });
+    }
+    const q = input.q?.trim() ?? "";
+    if (q.length > MAX_MESSAGE_SEARCH_QUERY_LEN) {
+      throw new StreamError(
+        "invalid_request",
+        400,
+        `q must be at most ${MAX_MESSAGE_SEARCH_QUERY_LEN} characters`,
+        {
+          errors: [
+            {
+              path: "q",
+              message: `must be at most ${MAX_MESSAGE_SEARCH_QUERY_LEN} characters`,
+            },
+          ],
+        },
+      );
+    }
+    const hasText = q.length > 0;
+
     try {
       if (order === "sequence") {
-        return await this.executeResume(input, limit);
+        return await this.executeResume(input, limit, hasText ? q.toLowerCase() : "");
       }
-      return await this.executeBrowse(input, limit);
+      return await this.executeBrowse(input, limit, hasText ? q.toLowerCase() : "");
     } catch (err) {
       if (isInfrastructureError(err) || err instanceof InfrastructureError) throw err;
       if (isDecryptionError(err) || err instanceof DecryptionError) throw err;
@@ -134,6 +176,7 @@ export class ListStreamMessages {
   private async executeBrowse(
     input: ListStreamMessagesInput,
     limit: number,
+    qLower: string,
   ): Promise<ListStreamMessagesResult> {
     let cursor: StreamMessageCursor | undefined;
     if (input.cursor !== undefined) {
@@ -146,24 +189,31 @@ export class ListStreamMessages {
       cursor = parsed.value;
     }
 
+    const hasText = qLower.length > 0;
+    const maxScan = this.deps.maxSearchScan ?? MAX_MESSAGE_SEARCH_SCAN;
+    const fetchLimit = hasText ? maxScan : limit + 1;
+
     const listInput =
       cursor === undefined
         ? {
             ownerId: input.ownerId,
             streamId: input.streamId,
-            limit: limit + 1,
+            limit: fetchLimit,
             order: "received_at" as const,
           }
         : {
             ownerId: input.ownerId,
             streamId: input.streamId,
-            limit: limit + 1,
+            limit: fetchLimit,
             order: "received_at" as const,
             cursor,
           };
 
     const owned = await this.deps.streams.listMessages(listInput);
     if (owned.messages !== null) {
+      if (hasText) {
+        return this.searchOwnedBrowse(input.ownerId, owned.messages, limit, qLower, maxScan);
+      }
       const page = owned.messages;
       const hasMore = page.length > limit;
       const slice = hasMore ? page.slice(0, limit) : page;
@@ -180,12 +230,16 @@ export class ListStreamMessages {
       };
     }
 
+    if (hasText) {
+      await this.rejectSharedSearch(input.ownerId, input.streamId);
+    }
     return this.executeSharedBrowse(input, limit, cursor);
   }
 
   private async executeResume(
     input: ListStreamMessagesInput,
     limit: number,
+    qLower: string,
   ): Promise<ListStreamMessagesResult> {
     let afterSeq = 0;
     if (input.cursor !== undefined) {
@@ -198,14 +252,21 @@ export class ListStreamMessages {
       afterSeq = parsed.value.s;
     }
 
+    const hasText = qLower.length > 0;
+    const maxScan = this.deps.maxSearchScan ?? MAX_MESSAGE_SEARCH_SCAN;
+    const fetchLimit = hasText ? maxScan : limit + 1;
+
     const owned = await this.deps.streams.listMessages({
       ownerId: input.ownerId,
       streamId: input.streamId,
-      limit: limit + 1,
+      limit: fetchLimit,
       order: "sequence",
       afterSeq,
     });
     if (owned.messages !== null) {
+      if (hasText) {
+        return this.searchOwnedResume(input.ownerId, owned.messages, limit, qLower, maxScan);
+      }
       const page = owned.messages;
       const hasMore = page.length > limit;
       const slice = hasMore ? page.slice(0, limit) : page;
@@ -222,7 +283,116 @@ export class ListStreamMessages {
       };
     }
 
+    if (hasText) {
+      await this.rejectSharedSearch(input.ownerId, input.streamId);
+    }
     return this.executeSharedResume(input, limit, afterSeq);
+  }
+
+  private async searchOwnedBrowse(
+    ownerId: string,
+    rows: StreamMessageRecord[],
+    limit: number,
+    qLower: string,
+    maxScan: number,
+  ): Promise<ListStreamMessagesOwnedResult> {
+    const budgetMs = this.deps.searchBudgetMs ?? MESSAGE_SEARCH_BUDGET_MS;
+    const scan = await scanDecryptFilter({
+      rows,
+      limit,
+      qLower,
+      budgetMs,
+      decode: (row) => this.decodeOwnedRow(ownerId, row),
+      toMatch: (row, body) => toOwnedDto(row, body),
+    });
+    const hitScanCap = !scan.hitBudget && rows.length === maxScan;
+    const { page, cursorSource } = resolveBodySearchPage({
+      matched: scan.matched,
+      lastScanned: scan.lastScanned,
+      hitBudget: scan.hitBudget,
+      hitScanCap,
+      limit,
+      hasText: true,
+    });
+
+    let nextCursor: string | null = null;
+    if (cursorSource?.kind === "match") {
+      nextCursor = encodeStreamMessageCursor({
+        t: cursorSource.match.receivedAtUs,
+        id: cursorSource.match.id,
+      });
+    } else if (cursorSource?.kind === "scanned") {
+      nextCursor = encodeStreamMessageCursor({
+        t: cursorSource.row.receivedAtUs,
+        id: cursorSource.row.id,
+      });
+    }
+
+    return {
+      shared: false,
+      messages: page,
+      nextCursor,
+      limit,
+      order: "received_at",
+    };
+  }
+
+  private async searchOwnedResume(
+    ownerId: string,
+    rows: StreamMessageRecord[],
+    limit: number,
+    qLower: string,
+    maxScan: number,
+  ): Promise<ListStreamMessagesOwnedResult> {
+    const budgetMs = this.deps.searchBudgetMs ?? MESSAGE_SEARCH_BUDGET_MS;
+    const scan = await scanDecryptFilter({
+      rows,
+      limit,
+      qLower,
+      budgetMs,
+      decode: (row) => this.decodeOwnedRow(ownerId, row),
+      toMatch: (row, body) => toOwnedDto(row, body),
+    });
+    const hitScanCap = !scan.hitBudget && rows.length === maxScan;
+    const { page, cursorSource } = resolveBodySearchPage({
+      matched: scan.matched,
+      lastScanned: scan.lastScanned,
+      hitBudget: scan.hitBudget,
+      hitScanCap,
+      limit,
+      hasText: true,
+    });
+
+    let nextCursor: string | null = null;
+    if (cursorSource?.kind === "match") {
+      nextCursor = encodeStreamResumeCursor({ s: cursorSource.match.membershipSeq });
+    } else if (cursorSource?.kind === "scanned") {
+      nextCursor = encodeStreamResumeCursor({ s: cursorSource.row.membershipSeq });
+    }
+
+    return {
+      shared: false,
+      messages: page,
+      nextCursor,
+      limit,
+      order: "sequence",
+    };
+  }
+
+  /**
+   * Shared streams reject `q` with a stable code before any decrypt/match work.
+   * Non-members get the same uniform 404 as without `q`.
+   */
+  private async rejectSharedSearch(viewerId: string, streamId: string): Promise<never> {
+    const shared = await this.deps.shares.listSharedStreams(viewerId);
+    if (shared.some((s) => s.streamId === streamId)) {
+      throw new StreamError(
+        "search_not_supported_for_shared_stream",
+        400,
+        "Body search is not supported on shared streams",
+      );
+    }
+    throw new StreamError("not_found", 404, "Stream not found");
   }
 
   private async executeSharedBrowse(
@@ -325,45 +495,24 @@ export class ListStreamMessages {
     }
   }
 
+  private decodeOwnedRow(ownerId: string, row: StreamMessageRecord): Promise<string> {
+    return this.deps.bodyCodec.decode(
+      {
+        ownerId,
+        deviceId: row.deviceId,
+        deviceMsgId: row.deviceMsgId,
+      },
+      row.bodyCiphertext,
+    );
+  }
+
   private async decodeOwnedPage(
     ownerId: string,
-    slice: Array<{
-      id: string;
-      sender: string;
-      bodyCiphertext: Uint8Array;
-      receivedAt: Date;
-      deviceId: string;
-      deviceMsgId: string;
-      simSlot: number | null;
-      direction: MessageDirection;
-      matchedBy: StreamMatchedBy;
-      confidence: number | null;
-      streamVersion: number;
-      membershipSeq: number;
-    }>,
+    slice: StreamMessageRecord[],
   ): Promise<StreamMessageDto[]> {
     const messages: StreamMessageDto[] = [];
     for (const row of slice) {
-      messages.push({
-        id: row.id,
-        sender: row.sender,
-        body: await this.deps.bodyCodec.decode(
-          {
-            ownerId,
-            deviceId: row.deviceId,
-            deviceMsgId: row.deviceMsgId,
-          },
-          row.bodyCiphertext,
-        ),
-        receivedAt: row.receivedAt,
-        deviceId: row.deviceId,
-        simSlot: row.simSlot,
-        direction: row.direction,
-        matchedBy: row.matchedBy,
-        confidence: row.confidence,
-        streamVersion: row.streamVersion,
-        membershipSeq: row.membershipSeq,
-      });
+      messages.push(toOwnedDto(row, await this.decodeOwnedRow(ownerId, row)));
     }
     return messages;
   }
@@ -405,4 +554,21 @@ export class ListStreamMessages {
     }
     return messages;
   }
+}
+
+function toOwnedDto(row: StreamMessageRecord, body: string): StreamMessageDto {
+  return {
+    id: row.id,
+    sender: row.sender,
+    body,
+    receivedAt: row.receivedAt,
+    deviceId: row.deviceId,
+    simSlot: row.simSlot,
+    direction: row.direction,
+    matchedBy: row.matchedBy,
+    confidence: row.confidence,
+    streamVersion: row.streamVersion,
+    membershipSeq: row.membershipSeq,
+    receivedAtUs: row.receivedAtUs,
+  };
 }
