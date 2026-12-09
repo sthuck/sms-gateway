@@ -223,4 +223,4 @@ Review workflow: report a PR to the reviewer as soon as it is open, without wait
 As a repository convention, keep the footer below updated with the latest git commit hash this file reflects whenever `AGENTS.md` is edited.
 
 ---
-Last updated at commit: `489194b537021dadd6a19a156e8a4814ea212721` (`489194b` — feat(mcp): Helm, Cloudflare Access docs, MCP hardening (STH-93))
+Last updated at commit: `c1821781a3de3d2e06ea2320b07385a3bd825038` (`c182178` — feat(mcp): Helm, Cloudflare Access docs, MCP hardening (STH-93))
