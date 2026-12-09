@@ -1,12 +1,15 @@
 import type { ApiClient, RequestOptions } from "../api/client";
 import type {
   CreateStreamRequest,
+  CreateStreamShareRequest,
   PatchStreamRequest,
   PreviewStreamRequest,
   PreviewStreamResponse,
   Stream,
   StreamList,
   StreamMessageList,
+  StreamShare,
+  StreamShareList,
 } from "../api/types";
 
 export const STREAM_LIST_LIMIT = 100;
@@ -42,3 +45,14 @@ export const deleteStream = (api: Client, id: string) => api.delete<void>(stream
 
 export const previewStream = (api: Client, body: PreviewStreamRequest, options?: RequestOptions) =>
   api.post<PreviewStreamResponse>("/v1/streams:preview", body, options);
+
+export const sharesPath = (streamId: string) => `${streamPath(streamId)}/shares`;
+
+export const listStreamShares = (api: Client, streamId: string, options?: RequestOptions) =>
+  api.get<StreamShareList>(sharesPath(streamId), options);
+
+export const createStreamShare = (api: Client, streamId: string, body: CreateStreamShareRequest) =>
+  api.post<StreamShare>(sharesPath(streamId), body);
+
+export const revokeStreamShare = (api: Client, streamId: string, shareId: string) =>
+  api.delete<void>(`${sharesPath(streamId)}/${encodeURIComponent(shareId)}`);

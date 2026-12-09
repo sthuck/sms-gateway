@@ -48,13 +48,14 @@ pnpm --filter @sms-gateway/web build
 
 ## Config (no secrets in the bundle)
 
-| Variable                  | Purpose                                                                                                                       |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `VITE_API_BASE_URL`       | Optional absolute API origin. Leave empty for same-origin / Vite proxy.                                                       |
-| `VITE_APK_DOWNLOAD_URL`   | Optional APK / install-instructions URL. **Placeholder until Android release publishes one** — do not invent a URL.           |
-| `VITE_DEV_API_PROXY`      | Dev-only proxy target (default `http://127.0.0.1:8080`).                                                                      |
-| `VITE_STREAMS_AI_ENABLED` | `true` reveals the AI / hybrid stream mode placeholder in the builder. Off by default (AI classification is not implemented). |
-| `VITE_CSRF_COOKIE_NAME`   | CSRF double-submit cookie name read for unsafe API calls (default `sms_csrf`).                                                |
+| Variable                      | Purpose                                                                                                                                     |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VITE_API_BASE_URL`           | Optional absolute API origin. Leave empty for same-origin / Vite proxy.                                                                     |
+| `VITE_APK_DOWNLOAD_URL`       | Optional APK / install-instructions URL. **Placeholder until Android release publishes one** — do not invent a URL.                         |
+| `VITE_DEV_API_PROXY`          | Dev-only proxy target (default `http://127.0.0.1:8080`).                                                                                    |
+| `VITE_STREAMS_AI_ENABLED`     | `true` reveals the AI / hybrid stream mode placeholder in the builder. Off by default (AI classification is not implemented).               |
+| `VITE_STREAM_SHARING_ENABLED` | `true` enables the stream sharing UI and calls the owner share endpoints. Off by default until the backend endpoints (STH-70) are deployed. |
+| `VITE_CSRF_COOKIE_NAME`       | CSRF double-submit cookie name read for unsafe API calls (default `sms_csrf`).                                                              |
 
 ## Pairing page
 
@@ -106,6 +107,26 @@ session like any other call (5xx never does).
 - **Sign-in return** — `RequireAuth` passes the wanted path to `/login`; it is kept in
   `sessionStorage` (path only, same-origin check) across the OIDC redirect and consumed by the
   `/` route loader.
+
+## Stream sharing (STH-75, behind `VITE_STREAM_SHARING_ENABLED`)
+
+With the flag off (default) nothing share-related renders and no share endpoint is called.
+With it on (owner-only, session-only; 403 and other problem+json errors show inline):
+
+- **Stream page** — a "Share" button opens a dialog with an email field, a note that the
+  recipient will see the stream's messages including any codes, and a note that no email is
+  sent (send the person the app URL). There is no history choice and no masking toggle. The
+  dialog shows the same success text for every invite and never mentions accounts, because
+  `POST /v1/streams/{id}/shares` is uniform by contract.
+- **Share list** — email, status (pending/active/declined/revoked, plus `expired` derived from
+  `expires_at` on pending invites) and last viewed, with Revoke (confirm) for pending and
+  active shares.
+- **Rule editor** — a banner "Changing rules changes what N people see" when the stream has
+  active shares.
+
+Calls go through the route loaders/actions (`streams/share-actions.ts`, `streams/loaders.ts`)
+via the existing client and CSRF handling; `streamRoutes(api, { sharingEnabled })` only
+registers the share routes when enabled. Tests mock the client; there are no runtime mocks.
 
 Session boot uses `GET /v1/auth/me`; server/network errors during boot show
 **Retry** without clearing an existing session (401 still means sign-in required).

@@ -1,12 +1,12 @@
 import { ruleFieldPath } from "../error-paths";
 import { useFieldErrors } from "../rule-editor-context";
-import { MAX_SIM_SLOT, type LeafOf, type RulePath } from "../rules";
+import { MAX_SIM_SLOT, type LeafOf, type RulePath, type RuleUpdater } from "../rules";
 import { FieldErrorText } from "./FieldErrorText";
 
 type Props = {
   rule: LeafOf<"sim_slot">;
   path: RulePath;
-  onChange: (rule: LeafOf<"sim_slot">) => void;
+  onChange: RuleUpdater<LeafOf<"sim_slot">>;
 };
 
 const SLOTS = Array.from({ length: MAX_SIM_SLOT + 1 }, (_, slot) => slot);
@@ -18,7 +18,10 @@ export function SimSlotRuleInput({ rule, path, onChange }: Props) {
       <select
         aria-label="SIM slot"
         value={rule.slot}
-        onChange={(event) => onChange({ ...rule, slot: Number(event.target.value) })}
+        onChange={(event) => {
+          const slot = Number(event.target.value);
+          onChange((current) => ({ ...current, slot }));
+        }}
         {...inputProps}
       >
         {SLOTS.map((slot) => (

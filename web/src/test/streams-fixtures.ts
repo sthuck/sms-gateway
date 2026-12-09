@@ -1,5 +1,11 @@
 import type { ApiClient } from "../api/client";
-import type { PreviewStreamResponse, Stream, StreamMessage, StreamMessageList } from "../api/types";
+import type {
+  PreviewStreamResponse,
+  Stream,
+  StreamMessage,
+  StreamMessageList,
+  StreamShare,
+} from "../api/types";
 
 export function makeStream(overrides: Partial<Stream> = {}): Stream {
   return {
@@ -52,3 +58,18 @@ export function makePreview(overrides: Partial<PreviewStreamResponse> = {}): Pre
 }
 
 export type MockApi = Pick<ApiClient, "get" | "post" | "patch" | "delete">;
+
+export function makeShare(overrides: Partial<StreamShare> = {}): StreamShare {
+  return {
+    id: "55555555-5555-4555-8555-555555555555",
+    stream_id: "11111111-1111-4111-8111-111111111111",
+    invitee_email: "kid@example.com",
+    status: "active",
+    invited_at: "2026-12-01T10:00:00.000Z",
+    expires_at: "2099-12-15T10:00:00.000Z",
+    accepted_at: "2026-12-01T11:00:00.000Z",
+    ended_at: null,
+    last_read_at: "2026-12-08T18:22:00.000Z",
+    ...overrides,
+  };
+}

@@ -17,6 +17,7 @@ import { useStreamDraft } from "../use-stream-draft";
 import { useStreamPreview } from "../use-stream-preview";
 import { useSaveStream } from "../use-save-stream";
 import { BuilderErrors } from "./BuilderErrors";
+import { SharedRulesBanner } from "./SharedRulesBanner";
 import { RuleBudgetHint } from "./RuleBudgetHint";
 import { RootRuleGroup } from "./RuleGroupEditor";
 import { StreamModeField } from "./StreamModeField";
@@ -27,6 +28,8 @@ type Props = {
   stream: Stream | null;
   devices: OwnerDevice[];
   initialPreview: PreviewStreamResponse | null;
+  /** Active shares of the stream being edited; `null` when sharing is off or unknown. */
+  activeShareCount?: number | null;
   aiEnabled?: boolean;
 };
 
@@ -34,6 +37,7 @@ export function StreamBuilderForm({
   stream,
   devices,
   initialPreview,
+  activeShareCount = null,
   aiEnabled = config.streamsAiEnabled,
 }: Props) {
   const [submittedDraft, setSubmittedDraft] = useState<StreamDraft | null>(null);
@@ -66,6 +70,7 @@ export function StreamBuilderForm({
   return (
     <div className="builder">
       <form className="builder-form" onSubmit={onSubmit} noValidate>
+        <SharedRulesBanner activeCount={activeShareCount} />
         <BuilderErrors
           message={saveFailure?.error ?? null}
           unplaced={unplacedErrors(allErrors, draft.rules)}

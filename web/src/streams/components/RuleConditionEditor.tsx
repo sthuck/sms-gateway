@@ -42,7 +42,11 @@ export function RuleConditionEditor({ rule, path }: { rule: LeafRule; path: Rule
         <RuleLeafInput
           rule={rule}
           path={path}
-          onChange={(next) => updateRules((rules) => updateRuleAt(rules, path, () => next))}
+          onChange={(update) =>
+            updateRules((rules) =>
+              updateRuleAt(rules, path, (current) => update(current as LeafRule)),
+            )
+          }
         />
         <button
           type="button"

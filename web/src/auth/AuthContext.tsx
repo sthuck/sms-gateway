@@ -13,14 +13,15 @@ import { ApiError, createApiClient, startLoginRedirect, type ApiClient } from ".
 import { bindRouteApiUnauthorized } from "../api/route-client";
 import type { Me } from "../api/types";
 
-type AuthStatus = "loading" | "authenticated" | "anonymous" | "boot_error";
+export type AuthStatus = "loading" | "authenticated" | "anonymous" | "boot_error";
 
 type AuthContextValue = {
   status: AuthStatus;
   user: Me | null;
   bootError: string | null;
   api: ApiClient;
-  refresh: () => Promise<void>;
+  /** Re-checks the session and resolves with the resulting status. */
+  refresh: () => Promise<AuthStatus>;
   logout: () => Promise<void>;
   login: () => void;
 };
@@ -49,19 +50,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [onUnauthorized],
   );
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<AuthStatus> => {
     setBootError(null);
     try {
       const me = await api.get<Me>("/v1/auth/me");
       setUser(me);
       setStatus("authenticated");
       setBootError(null);
+      return "authenticated";
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setUser(null);
         setStatus("anonymous");
         setBootError(null);
-        return;
+        return "anonymous";
       }
 
       const message =
@@ -73,11 +75,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (userRef.current) {
         setStatus("authenticated");
-        return;
+        return "authenticated";
       }
 
       setStatus("boot_error");
       setBootError(message);
+      return "boot_error";
     }
   }, [api]);
 

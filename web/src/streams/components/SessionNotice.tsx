@@ -14,7 +14,8 @@ export function SessionNotice({ mfaRequired }: Props) {
   const location = useLocation();
 
   const retry = async () => {
-    await refresh();
+    // An anonymous result has already redirected to login; navigating back would undo that.
+    if ((await refresh()) !== "authenticated") return;
     // Revalidation skips loaders below an error boundary; navigating to the same URL reruns them.
     await navigate(`${location.pathname}${location.search}`, { replace: true });
   };

@@ -614,3 +614,118 @@ select[aria-invalid="true"] {
 .is-stale {
   opacity: 0.55;
 }
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 1rem;
+  overflow-y: auto;
+  background: rgba(26, 26, 26, 0.5);
+}
+
+.dialog {
+  width: min(32rem, 100%);
+  margin-top: 4vh;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.dialog-head h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.15rem;
+  overflow-wrap: anywhere;
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.dialog .form-field input {
+  font: inherit;
+  padding: 0.45rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: #fff;
+}
+
+.badge-share-pending {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+}
+
+.badge-share-active {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+}
+
+.badge-share-declined,
+.badge-share-revoked,
+.badge-share-expired {
+  background: #eceae5;
+  color: var(--muted);
+}
+
+@media (max-width: 40rem) {
+  .dialog-backdrop {
+    padding: 0.5rem;
+  }
+
+  .share-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+
+  .share-table,
+  .share-table tbody,
+  .share-table tr,
+  .share-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .share-table tr {
+    margin-bottom: 0.75rem;
+    padding: 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: #fff;
+  }
+
+  .share-table td {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.25rem 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .share-table td::before {
+    content: attr(data-label);
+    flex: none;
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+
+  .share-table td[data-label="Actions"]::before {
+    content: "";
+  }
+}

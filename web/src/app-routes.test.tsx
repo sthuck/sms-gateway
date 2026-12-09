@@ -131,12 +131,17 @@ describe("app routes (data router)", () => {
     renderApp("/streams/new");
 
     await user.click(await screen.findByRole("button", { name: "Continue to sign in" }));
-    expect(sessionStorage.getItem("sms_gateway_return_path")).toBe("/streams/new");
+    expect(JSON.parse(sessionStorage.getItem("sms_gateway_return_path") ?? "{}").path).toBe(
+      "/streams/new",
+    );
     expect(assign).toHaveBeenCalledTimes(1);
   });
 
   it("returns to the remembered page after the sign-in round trip lands on /", async () => {
-    sessionStorage.setItem("sms_gateway_return_path", "/streams");
+    sessionStorage.setItem(
+      "sms_gateway_return_path",
+      JSON.stringify({ path: "/streams", expiresAt: Date.now() + 60_000 }),
+    );
     fetchMock.mockImplementation(async (url: string) => {
       if (url.endsWith("/v1/auth/me")) return json(200, me);
       if (url.includes("/v1/streams")) return json(200, { streams: [], limit: 100 });
@@ -157,5 +162,42 @@ describe("app routes (data router)", () => {
     const router = renderApp("/");
     expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/");
+  });
+
+  it("ends on the login page after Retry when the session expired behind an mfa_required notice", async () => {
+    let meCalls = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/v1/auth/me")) {
+        meCalls += 1;
+        return meCalls === 1 ? json(200, me) : json(401, unauthorized);
+      }
+      if (url.includes("/v1/streams")) {
+        return json(401, { code: "mfa_required", title: "MFA", status: 401, retryable: false });
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    const user = userEvent.setup();
+    const router = renderApp("/streams");
+
+    await user.click(await screen.findByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/login");
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
+  it("clears a stale remembered path when signing in without a destination", async () => {
+    sessionStorage.setItem(
+      "sms_gateway_return_path",
+      JSON.stringify({ path: "/streams", expiresAt: Date.now() + 60_000 }),
+    );
+    fetchMock.mockImplementation(async () => json(401, unauthorized));
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    const user = userEvent.setup();
+    renderApp("/login");
+
+    await user.click(await screen.findByRole("button", { name: "Continue to sign in" }));
+    expect(sessionStorage.getItem("sms_gateway_return_path")).toBeNull();
   });
 });

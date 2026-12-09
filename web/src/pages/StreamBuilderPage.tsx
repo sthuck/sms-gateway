@@ -3,7 +3,8 @@ import { StreamBuilderForm } from "../streams/components/StreamBuilderForm";
 import type { StreamBuilderData } from "../streams/loaders";
 
 export function StreamBuilderPage() {
-  const { stream, devices, initialPreview } = useLoaderData() as StreamBuilderData;
+  const { stream, devices, initialPreview, activeShareCount } =
+    useLoaderData() as StreamBuilderData;
   return (
     <main className="page builder-page">
       <h1>{stream ? `Edit ${stream.name}` : "New stream"}</h1>
@@ -12,6 +13,7 @@ export function StreamBuilderPage() {
         stream={stream}
         devices={devices}
         initialPreview={initialPreview}
+        activeShareCount={activeShareCount}
       />
     </main>
   );

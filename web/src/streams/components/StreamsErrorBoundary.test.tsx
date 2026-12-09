@@ -16,7 +16,7 @@ describe("StreamsErrorBoundary", () => {
   beforeEach(() => {
     for (const fn of Object.values(api)) fn.mockReset();
     refresh.mockReset();
-    refresh.mockResolvedValue(undefined);
+    refresh.mockResolvedValue("authenticated");
   });
 
   it("offers retry and sign-in for an mfa_required 401 instead of a dead end", async () => {
@@ -45,6 +45,21 @@ describe("StreamsErrorBoundary", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("session could not be verified");
     await user.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not navigate back after retry when the session turned out to be anonymous", async () => {
+    api.get.mockRejectedValue(new ApiError(401, "Unauthorized", { code: "unauthorized" }));
+    refresh.mockResolvedValue("anonymous");
+    const user = userEvent.setup();
+    const { router } = renderStreams(api as MockApi, "/streams?x=1");
+
+    await user.click(await screen.findByRole("button", { name: "Retry" }));
+
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(api.get).toHaveBeenCalledTimes(1);
+    expect(router.state.navigation.state).toBe("idle");
+    expect(router.state.location.search).toBe("?x=1");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it("describes network failures and unknown streams", async () => {

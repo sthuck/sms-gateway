@@ -1,6 +1,6 @@
 import { useFieldErrors } from "../rule-editor-context";
 import { ruleFieldPath } from "../error-paths";
-import { MAX_SENDER_VALUE_LEN, type LeafOf, type RulePath } from "../rules";
+import { MAX_SENDER_VALUE_LEN, type LeafOf, type RulePath, type RuleUpdater } from "../rules";
 
 type ValueRule = LeafOf<"sender_equals" | "sender_prefix">;
 import { FieldErrorText } from "./FieldErrorText";
@@ -8,7 +8,7 @@ import { FieldErrorText } from "./FieldErrorText";
 type Props = {
   rule: ValueRule;
   path: RulePath;
-  onChange: (rule: ValueRule) => void;
+  onChange: RuleUpdater<ValueRule>;
 };
 
 export function ValueRuleInput({ rule, path, onChange }: Props) {
@@ -21,7 +21,10 @@ export function ValueRuleInput({ rule, path, onChange }: Props) {
         placeholder="e.g. +15551234567"
         value={rule.value}
         maxLength={MAX_SENDER_VALUE_LEN}
-        onChange={(event) => onChange({ ...rule, value: event.target.value })}
+        onChange={(event) => {
+          const value = event.target.value;
+          onChange((current) => ({ ...current, value }));
+        }}
         {...inputProps}
       />
       <FieldErrorText errorId={errorId} messages={messages} />
