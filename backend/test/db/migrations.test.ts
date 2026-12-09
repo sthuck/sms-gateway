@@ -65,6 +65,76 @@ describe.skipIf(!migratorOk)("Drizzle migrations", () => {
     expect(rows[0]?.missing_force).toBe(0);
   }, 180_000);
 
+  it("drops redundant idx_stream_membership_stream_seq; unique covers sequence seeks (STH-112)", async () => {
+    await resetSchema(admin);
+    await runMigrations("up");
+
+    const { rows: indexes } = await admin.query<{ indexname: string }>(
+      `SELECT indexname
+       FROM pg_indexes
+       WHERE schemaname = 'public' AND tablename = 'stream_membership'
+       ORDER BY indexname`,
+    );
+    const names = indexes.map((r) => r.indexname);
+    expect(names).not.toContain("idx_stream_membership_stream_seq");
+    expect(names).toContain("stream_membership_stream_seq_unique");
+
+    const ownerId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const streamId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const deviceId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    await admin.query(
+      `INSERT INTO users (id, owner_id, email) VALUES ($1, $1, 'sth112@example.com')`,
+      [ownerId],
+    );
+    await admin.query(
+      `INSERT INTO devices (id, owner_id, name, platform_info, status)
+       VALUES ($1, $2, 'phone', '{}'::jsonb, 'active')`,
+      [deviceId, ownerId],
+    );
+    await admin.query(
+      `INSERT INTO streams (id, owner_id, name, mode, rules_json, version, last_membership_seq)
+       VALUES ($1, $2, 'seq', 'rules', '[]'::jsonb, 1, 3)`,
+      [streamId, ownerId],
+    );
+
+    const messageIds = [
+      "dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+      "dddddddd-dddd-4ddd-8ddd-ddddddddddd2",
+      "dddddddd-dddd-4ddd-8ddd-ddddddddddd3",
+    ];
+    for (let i = 0; i < messageIds.length; i++) {
+      const messageId = messageIds[i]!;
+      await admin.query(
+        `INSERT INTO messages (
+           id, owner_id, device_id, device_msg_id, sender, body_ciphertext, received_at, direction
+         ) VALUES (
+           $1, $2, $3, $4, '+15550001111', decode('00', 'hex'),
+           now() - ($5::int * interval '1 minute'), 'inbound'
+         )`,
+        [messageId, ownerId, deviceId, `dm-${i + 1}`, messageIds.length - i],
+      );
+      await admin.query(
+        `INSERT INTO stream_membership (
+           stream_id, message_id, owner_id, matched_by, stream_version, membership_seq
+         ) VALUES ($1, $2, $3, 'rule', 1, $4)`,
+        [streamId, messageId, ownerId, i + 1],
+      );
+    }
+
+    const { rows: planRows } = await admin.query<{ "QUERY PLAN": unknown }>(
+      `EXPLAIN (FORMAT JSON)
+       SELECT sm.membership_seq
+       FROM stream_membership sm
+       WHERE sm.stream_id = $1 AND sm.membership_seq > $2
+       ORDER BY sm.membership_seq ASC
+       LIMIT 10`,
+      [streamId, 1],
+    );
+    const planText = JSON.stringify(planRows[0]?.["QUERY PLAN"] ?? planRows);
+    expect(planText).toMatch(/stream_membership_stream_seq_unique/);
+    expect(planText).not.toMatch(/idx_stream_membership_stream_seq/);
+  }, 180_000);
+
   it("refuses migrate down (Drizzle has no down)", async () => {
     await expect(
       execFileAsync("node", ["scripts/migrate.mjs", "down"], {

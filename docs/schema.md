@@ -482,7 +482,7 @@ MCP has **no** `DATABASE_URL` and does not write `app.rate_limit_buckets`. Helm 
 - `messages (owner_id, received_at DESC)`
 - `messages (device_id, device_msg_id)` unique
 - `stream_membership (stream_id, created_at DESC)`
-- `stream_membership (stream_id, membership_seq)` (+ unique)
+- `stream_membership (stream_id, membership_seq)` unique (`stream_membership_stream_seq_unique`; backs `order=sequence` seeks)
 - `user_identities (issuer, sub)` unique
 - `pairing_codes (code_hash)` unique
 - `audit_log (owner_id, at DESC)` — legacy browse index
