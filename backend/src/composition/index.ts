@@ -11,3 +11,8 @@ export {
   type BuildStreamStackOptions,
 } from "./build-streams.js";
 export { buildEncryptionStack, type EncryptionStack } from "./build-encryption.js";
+export {
+  buildWorkerStack,
+  type BuildWorkerStackOptions,
+  type WorkerStack,
+} from "./build-worker.js";

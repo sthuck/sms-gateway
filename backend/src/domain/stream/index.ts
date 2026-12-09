@@ -60,6 +60,17 @@ export {
   type RuleEvalResult,
 } from "./evaluate-rules.js";
 export {
+  DefaultRuleEvaluator,
+  NoopAiEvaluator,
+  evaluateStreamPipeline,
+  type AiEvalResult,
+  type AiEvaluator,
+  type RuleEvaluator,
+  type StreamEvalMatch,
+  type StreamEvalOutcome,
+  type StreamEvalTarget,
+} from "./evaluator.js";
+export {
   decodeStreamMessageCursor,
   encodeStreamMessageCursor,
   type CursorParseResult,

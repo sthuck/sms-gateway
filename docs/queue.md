@@ -121,8 +121,10 @@ await withOwner(pool, ownerId, async (client) => {
 
 - Entrypoint: `node dist/worker.js` / `pnpm worker`
 - Each job: validate payload → `withOwner(owner_id, handler)` so RLS applies
-- Stub handlers for `message.created` / `stream.reclassify` log IDs only
-  (stream engine is later tickets)
+- `message.created` runs live rule classification (STH-24): decrypt body,
+  evaluate the owner's streams (rules → AI placeholder), write
+  `stream_membership` with `ON CONFLICT DO NOTHING`, notify on new rows
+- `stream.reclassify` remains a stub (historical backfill is STH-17)
 - **SIGTERM / SIGINT:** `boss.stop({ graceful: true })` stops fetching and
   waits for in-flight jobs up to `QUEUE_SHUTDOWN_TIMEOUT_MS`
 - Metrics: counters

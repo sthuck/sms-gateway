@@ -16,7 +16,7 @@ SMS Gateway forwards incoming SMS from an Android app to a self-hosted backend w
   - **Android (`android/`):** Kotlin + Jetpack Compose + Hilt + Room (v4) + WorkManager app (`com.sthuck.smsgateway`): `SmsReceiver` + multipart PDU reassembly, Room outbox + `content_key_counters`, WorkManager batch uploader (`≤100` msgs / `≤1 MiB`), Android Keystore ES256 signing, QR / deep-link (`smsgw://pair`) pairing, `specialUse` keepalive foreground service, and signed GitHub Releases + Obtainium pipeline.
 - **Stubs / Deferred:**
   - `backend/src/mcp.ts`: MCP server entrypoint stub (no SDK tools/transport yet).
-  - `backend/src/adapters/queue-pgboss/handlers/{message-created,stream-reclassify}.ts`: stub handlers that log IDs only (stream worker classification pending).
+  - `backend/src/adapters/queue-pgboss/handlers/stream-reclassify.ts`: stub (historical backfill / reclassify is STH-17). Live `message.created` classification is implemented (STH-24).
   - `POST /v1/devices/me/heartbeat`: draft contract only (`docs/contracts/device-heartbeat-draft.md`); Android `BuildConfig.HEARTBEAT_ENABLED` is `false`.
   - Web UI deployment in Helm (`deploy/helm/sms-gateway/` currently deploys API, worker, and MCP only).
 

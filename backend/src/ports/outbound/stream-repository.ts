@@ -76,9 +76,21 @@ export type AddStreamMembershipsInput = {
   items: AddStreamMembershipItem[];
 };
 
+export type InsertedStreamMembership = {
+  messageId: string;
+  membershipSeq: number;
+  matchedBy: StreamMatchedBy;
+  confidence: number | null;
+  streamVersion: number;
+};
+
 export type AddStreamMembershipsResult = {
-  /** Assigned membership_seq values, same order as `items`. */
-  membershipSeqs: number[];
+  /**
+   * Rows that were newly inserted. Conflicts on `(stream_id, message_id)`
+   * are skipped (`ON CONFLICT DO NOTHING`) and omitted here so callers can
+   * notify only for new memberships.
+   */
+  inserted: InsertedStreamMembership[];
 };
 
 /**
@@ -92,6 +104,8 @@ export type AddStreamMembershipsResult = {
 export type StreamRepository = {
   insert(input: InsertStreamInput): Promise<Stream>;
   list(ownerId: string, limit: number): Promise<Stream[]>;
+  /** All streams for the owner (worker classification; no UI page limit). */
+  listAll(ownerId: string): Promise<Stream[]>;
   findById(ownerId: string, streamId: string): Promise<Stream | null>;
   update(input: {
     ownerId: string;
@@ -110,8 +124,10 @@ export type StreamRepository = {
    * Insert membership rows with commit-ordered `membership_seq` values.
    * Allocates from `streams.last_membership_seq` in the same transaction
    * (row lock serializes writers per stream until commit). Returns `null`
-   * when the stream is absent. Re-adding a previously removed message must
-   * call this again so it receives a new sequence.
+   * when the stream is absent. Duplicate `(stream_id, message_id)` rows are
+   * ignored via `ON CONFLICT DO NOTHING` (idempotent under redelivery).
+   * Re-adding a previously removed message must call this again so it
+   * receives a new sequence.
    */
   addMemberships(input: AddStreamMembershipsInput): Promise<AddStreamMembershipsResult | null>;
   /**

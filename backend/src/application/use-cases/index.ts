@@ -144,3 +144,10 @@ export {
   type LeaveStreamShareDeps,
   type LeaveStreamShareInput,
 } from "./leave-stream-share.js";
+export {
+  ClassifyMessage,
+  type ClassifyMessageDeps,
+  type ClassifyMessageInput,
+  type ClassifyMessageResult,
+  type SkippedStream,
+} from "./classify-message.js";
