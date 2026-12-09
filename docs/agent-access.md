@@ -75,6 +75,38 @@ or time budget with fewer than `limit` matches still returns **HTTP 200** with a
 `next_cursor` past the scanned window. Keep following `next_cursor` until it is
 null — do not treat a short page as the end of results.
 
+## Read stream messages
+
+```bash
+curl -sS -H "Authorization: Bearer $TOKEN" \
+  "$BASE/v1/streams/$STREAM_ID/messages?limit=50&order=sequence"
+```
+
+### Search within an owned stream (`q`)
+
+Same decrypt-then-filter semantics and scan budget as inbox search (ADR 0002).
+Only the stream **owner** may search; a grantee of a shared stream gets
+`400 search_not_supported_for_shared_stream` (uniform whether or not a match
+would exist). Non-members still get `404`. `q` is never logged.
+
+```bash
+curl -sS -H "Authorization: Bearer $TOKEN" \
+  --get "$BASE/v1/streams/$STREAM_ID/messages" \
+  --data-urlencode "q=OTP" --data-urlencode "limit=50"
+
+# Follow next_cursor until null when the scan budget cuts a page short
+CURSOR=
+while :; do
+  RESP=$(curl -sS -H "Authorization: Bearer $TOKEN" \
+    --get "$BASE/v1/streams/$STREAM_ID/messages" \
+    --data-urlencode "q=OTP" --data-urlencode "limit=50" \
+    ${CURSOR:+--data-urlencode "cursor=$CURSOR"})
+  echo "$RESP" | jq '.messages'
+  CURSOR=$(echo "$RESP" | jq -r '.next_cursor // empty')
+  [ -z "$CURSOR" ] && break
+done
+```
+
 ## List devices
 
 ```bash

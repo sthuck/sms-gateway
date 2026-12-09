@@ -9,6 +9,7 @@ export type ProblemCode =
   | "csrf_rejected"
   | "auth_misconfigured"
   | "not_found"
+  | "search_not_supported_for_shared_stream"
   | "content_hash_mismatch"
   | "invalid_pairing_code"
   | "invalid_public_key"
@@ -42,6 +43,7 @@ const TITLES: Record<ProblemCode, string> = {
   csrf_rejected: "CSRF validation failed",
   auth_misconfigured: "Authentication is not configured",
   not_found: "Not found",
+  search_not_supported_for_shared_stream: "Search not supported for shared stream",
   content_hash_mismatch: "Content hash mismatch",
   invalid_pairing_code: "Invalid pairing code",
   invalid_public_key: "Invalid public key",

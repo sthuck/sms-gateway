@@ -225,7 +225,7 @@ Stream reads (session/JWT **and owner PAT**; read-only):
 | -- | -- |
 | `GET /v1/streams` | Returns own streams plus streams shared with the caller. Each item gains `shared: boolean` and, when shared, `owner: {display_name or email}`. Shared items omit `rules_json` and `ai_prompt`. |
 | `GET /v1/streams/{id}` | Same, for one stream. A shared stream is readable only while the share is `active`. |
-| `GET /v1/streams/{id}/messages` | If the caller owns the stream: unchanged. Otherwise if the caller has an `active` share: served through `app.shared_stream_page`. Otherwise `404`. Shared-stream messages omit device and SIM fields and keep sender, body, time, direction. |
+| `GET /v1/streams/{id}/messages` | If the caller owns the stream: unchanged (optional `q` body search, STH-91, same budget as inbox). Otherwise if the caller has an `active` share: served through `app.shared_stream_page` (no `q` — `400 search_not_supported_for_shared_stream`). Otherwise `404`. Shared-stream messages omit device and SIM fields and keep sender, body, time, direction. |
 
 * **PAT allow-list:** add `GET /v1/streams`, `GET /v1/streams/{id}` and
   `GET /v1/streams/{id}/messages` to `OWNER_PAT_READ_ALLOWLIST` and switch

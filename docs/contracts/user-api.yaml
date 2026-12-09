@@ -32,7 +32,7 @@ info:
     yet implemented. `x-planned-pat: STH-NN` marks a documented `bearerAuth`
     alternative that is not live yet (session/JWT still work). Contract
     tests skip those until the named ticket lands.
-  version: 0.14.0
+  version: 0.15.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -751,8 +751,20 @@ paths:
         `order=sequence` (or the reverse) returns `400 invalid_request`.
         Unknown, foreign, pending, declined, revoked, and expired shares
         all return the same `404`. Owner PATs (`bearerAuth`) are accepted
-        (read-only). Shared streams do not support body
-        search in v1.
+        (read-only).
+
+        Optional `q` (STH-91): case-insensitive substring search over
+        decrypted bodies of **stream members only**, for the stream
+        **owner** (session, OIDC JWT, or owner PAT). Same bounded scan
+        window and wall-clock budget as `GET /v1/messages?q=` (ADR 0002):
+        exhausting the budget returns **HTTP 200** with `next_cursor`
+        past the scanned candidates — never a timeout. Combine `q` with
+        `limit` / `order` / `cursor` the same way as the inbox search.
+        Shared (grantee) callers with `q` receive a uniform
+        `400 search_not_supported_for_shared_stream` (match and no-match
+        are indistinguishable). Without `q`, shared reads are unchanged.
+        Non-members keep the uniform `404` whether or not `q` is present.
+        Query values for `q` are never logged.
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -772,6 +784,7 @@ paths:
             minimum: 1
             maximum: 200
             default: 50
+          description: Single-valued; repeating the param yields 400
         - name: order
           in: query
           required: false
@@ -782,17 +795,36 @@ paths:
           description: |
             `received_at` = newest-first browse. `sequence` = ascending
             membership-sequence resume for agent/MCP polling.
+            Single-valued; repeating the param yields 400.
         - name: cursor
           in: query
           required: false
           schema:
             type: string
-            description: |
-              Opaque cursor from a previous `next_cursor`. Shape depends on
-              `order`; cross-mode cursors are rejected with 400.
+          description: |
+            Opaque cursor from a previous `next_cursor`. Shape depends on
+            `order`; cross-mode cursors are rejected with 400. After a
+            search cost cap, this advances past the scanned candidates
+            (not only matches). Single-valued; repeating the param yields 400.
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+          description: |
+            Substring search over decrypted member bodies (owner only).
+            Single-valued; repeating the param yields 400. NUL (`U+0000`)
+            is rejected with 400. Shared streams return
+            `search_not_supported_for_shared_stream`.
       responses:
         "200":
-          description: Stream message page
+          description: |
+            Stream message page. When `q` is set on an owned stream,
+            `next_cursor` may be present even if fewer than `limit`
+            messages matched, indicating the scan/time budget was
+            exhausted and more candidates may remain.
           content:
             application/json:
               schema:
@@ -848,7 +880,36 @@ paths:
                     limit: 50
                     order: received_at
         "400":
-          $ref: "#/components/responses/InvalidRequest"
+          description: |
+            Invalid query/cursor (`invalid_request` with field `errors`), or
+            body search on a shared stream
+            (`search_not_supported_for_shared_stream`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                sharedSearch:
+                  summary: Shared stream rejects q
+                  value:
+                    type: https://sms-gateway.example/problems/search_not_supported_for_shared_stream
+                    title: Search not supported for shared stream
+                    status: 400
+                    detail: Body search is not supported on shared streams
+                    code: search_not_supported_for_shared_stream
+                    retryable: false
+                badCursor:
+                  summary: Cross-mode or malformed cursor
+                  value:
+                    type: https://sms-gateway.example/problems/invalid_request
+                    title: Invalid request
+                    status: 400
+                    detail: "cursor must be a valid opaque cursor"
+                    code: invalid_request
+                    retryable: false
+                    errors:
+                      - path: cursor
+                        message: must be a valid opaque cursor
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
@@ -2029,6 +2090,7 @@ components:
             - csrf_rejected
             - auth_misconfigured
             - not_found
+            - search_not_supported_for_shared_stream
             - rate_limited
             - internal_error
             - service_unavailable

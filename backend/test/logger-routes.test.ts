@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AuthUseCases } from "../src/adapters/http-fastify/auth-plugin.js";
 import type { DeviceUseCases } from "../src/adapters/http-fastify/device-plugin.js";
+import type { StreamUseCases } from "../src/adapters/http-fastify/stream-plugin.js";
 import { InfrastructureError } from "../src/domain/errors.js";
 import { buildApp } from "../src/composition/build-app.js";
 import { loadConfig } from "../src/config.js";
@@ -69,6 +70,25 @@ function emptyAuthUseCases(overrides: Partial<AuthUseCases> = {}): AuthUseCases 
     createOwnerAccessToken: null,
     listOwnerAccessTokens: null,
     revokeOwnerAccessToken: null,
+    ...overrides,
+  };
+}
+
+function emptyStreamUseCases(overrides: Partial<StreamUseCases> = {}): StreamUseCases {
+  return {
+    createStream: null,
+    listStreams: null,
+    getStream: null,
+    updateStream: null,
+    deleteStream: null,
+    previewStream: null,
+    listStreamMessages: null,
+    inviteStreamShare: null,
+    listStreamShares: null,
+    revokeStreamShare: null,
+    listIncomingShares: null,
+    respondStreamShare: null,
+    leaveStreamShare: null,
     ...overrides,
   };
 }
@@ -276,6 +296,59 @@ describe("logger redaction on representative routes", () => {
       .find((row) => row.msg === "incoming request");
     expect(incoming?.req?.url).toContain(`q=${REDACT_CENSOR}`);
     expect(incoming?.req?.url).toContain(`sender=${REDACT_CENSOR}`);
+  });
+
+  it("does not log q on GET /v1/streams/{id}/messages request logs (STH-91)", async () => {
+    const capture = createLogCapture();
+    const SEARCH = "stream-search-NEVER-LOG-42";
+    const STREAM_ID = "018f3c2a-9b4d-7e21-a456-426614174001";
+    const config = loadConfig({
+      NODE_ENV: "test",
+      HOST: "127.0.0.1",
+      PORT: "8080",
+      LOG_LEVEL: "info",
+    });
+
+    app = await buildApp(config, {
+      pool: {} as Pool,
+      loggerDestination: capture,
+      auth: {
+        config: null,
+        skipDiscovery: true,
+        useCases: emptyAuthUseCases({
+          resolveOwnerPat: {
+            execute: async () => ({ ownerId: OWNER_ID }),
+          } as unknown as AuthUseCases["resolveOwnerPat"],
+        }),
+      },
+      streamUseCases: emptyStreamUseCases({
+        listStreamMessages: {
+          execute: async () => ({
+            shared: false as const,
+            messages: [],
+            nextCursor: null,
+            limit: 50,
+            order: "received_at" as const,
+          }),
+        } as unknown as StreamUseCases["listStreamMessages"],
+      }),
+    });
+    await app.ready();
+
+    const res = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${STREAM_ID}/messages?q=${SEARCH}&limit=10`,
+      headers: { authorization: `Bearer ${BEARER_PAT}` },
+    });
+
+    expect(res.statusCode).toBe(200);
+    assertNeverLogged(capture.lines, [SEARCH]);
+
+    const incoming = capture.lines
+      .map((line) => JSON.parse(line) as { msg?: string; req?: { url?: string } })
+      .find((row) => row.msg === "incoming request");
+    expect(incoming?.req?.url).toContain(`q=${REDACT_CENSOR}`);
+    expect(incoming?.req?.url).toContain("limit=10");
   });
 
   it("redacts OIDC callback query params in request logs", async () => {

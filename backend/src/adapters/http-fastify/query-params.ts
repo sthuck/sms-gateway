@@ -35,8 +35,18 @@ export const listDevicesQuerySchema = z
   })
   .passthrough();
 
+export const listStreamMessagesQuerySchema = z
+  .object({
+    limit: singleQueryString.optional(),
+    cursor: singleQueryString.optional(),
+    order: singleQueryString.optional(),
+    q: noNulString.optional(),
+  })
+  .passthrough();
+
 export type ListMessagesQuery = z.infer<typeof listMessagesQuerySchema>;
 export type ListDevicesQuery = z.infer<typeof listDevicesQuerySchema>;
+export type ListStreamMessagesQuery = z.infer<typeof listStreamMessagesQuerySchema>;
 
 export function sendInvalidQuery(
   reply: FastifyReply,
