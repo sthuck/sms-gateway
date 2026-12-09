@@ -111,4 +111,55 @@ describe("createApiClient", () => {
     expect(fetchImpl.mock.calls[0]?.[1]).toMatchObject({ signal: controller.signal });
     expect(fetchImpl.mock.calls[1]?.[1]).not.toHaveProperty("signal");
   });
+
+  describe("getBlob", () => {
+    it("returns the body and headers of a non-JSON response, with credentials", async () => {
+      const fetchImpl = vi.fn<typeof fetch>(
+        async () =>
+          new Response("a,b\n1,2", {
+            status: 200,
+            headers: { "content-type": "text/csv", "x-audit-export-truncated": "true" },
+          }),
+      );
+      const client = createApiClient({ fetchImpl, getCsrfToken: () => null });
+
+      const { blob, headers } = await client.getBlob("/v1/audit/export?format=csv");
+
+      expect(await blob.text()).toBe("a,b\n1,2");
+      expect(headers.get("x-audit-export-truncated")).toBe("true");
+      expect(fetchImpl.mock.calls[0]?.[1]).toMatchObject({ method: "GET", credentials: "include" });
+    });
+
+    it("throws the problem as an ApiError and signals 401 like other calls", async () => {
+      const onUnauthorized = vi.fn();
+      const fetchImpl = vi.fn<typeof fetch>(
+        async () =>
+          new Response(
+            JSON.stringify({
+              code: "invalid_request",
+              detail: "Invalid query",
+              errors: [{ path: "from", message: "bad" }],
+            }),
+            { status: 400, headers: { "content-type": "application/problem+json" } },
+          ),
+      );
+      const client = createApiClient({ fetchImpl, onUnauthorized });
+      await expect(client.getBlob("/v1/audit/export")).rejects.toMatchObject({
+        status: 400,
+        message: "Invalid query",
+        problem: { errors: [{ path: "from", message: "bad" }] },
+      });
+      expect(onUnauthorized).not.toHaveBeenCalled();
+
+      fetchImpl.mockImplementation(
+        async () =>
+          new Response(JSON.stringify({ code: "unauthorized" }), {
+            status: 401,
+            headers: { "content-type": "application/problem+json" },
+          }),
+      );
+      await expect(client.getBlob("/v1/audit/export")).rejects.toBeInstanceOf(ApiError);
+      expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    });
+  });
 });

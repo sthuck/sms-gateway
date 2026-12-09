@@ -77,6 +77,19 @@ describe("buildApiReference (real spec)", () => {
   it("rejects a document that is not an object", () => {
     expect(() => buildApiReference("nope")).toThrow();
   });
+
+  it("throws when the spec yields no endpoints, so a renamed `paths` fails the build", () => {
+    expect(() => buildApiReference({ openapi: "3.1.0", info: { title: "x" } })).toThrow(
+      /No endpoints found/,
+    );
+    expect(() => buildApiReference({ info: {}, paths: {} })).toThrow(/No endpoints found/);
+    expect(() => buildApiReference({ info: {}, pathz: { "/x": { get: {} } } })).toThrow(
+      /No endpoints found/,
+    );
+    expect(() => buildApiReference({ info: {}, paths: { "/x": { parameters: [] } } })).toThrow(
+      /No endpoints found/,
+    );
+  });
 });
 
 describe("parseMcpTools", () => {

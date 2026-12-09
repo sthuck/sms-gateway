@@ -1,6 +1,7 @@
 import type { ApiClient } from "../api/client";
 import type {
   AiOptout,
+  AuditEntry,
   PreviewStreamResponse,
   CreatedStreamShare,
   IncomingShare,
@@ -147,6 +148,24 @@ export function makeAiOptout(overrides: Partial<AiOptout> = {}): AiOptout {
     pattern: "Bank*",
     normalized: "bank*",
     created_at: "2026-12-08T09:00:00.000Z",
+    ...overrides,
+  };
+}
+
+export function makeAuditEntry(overrides: Partial<AuditEntry> = {}): AuditEntry {
+  return {
+    id: "88888888-8888-4888-8888-888888888888",
+    occurred_at: "2026-12-09T12:00:00.000Z",
+    actor_type: "owner_session",
+    actor_id: "99999999-9999-4999-8999-999999999999",
+    action: "token.create",
+    stream_id: null,
+    message_count: null,
+    target_type: null,
+    target_id: null,
+    ip: "203.0.113.7",
+    user_agent: "Mozilla/5.0 (test)",
+    metadata: {},
     ...overrides,
   };
 }

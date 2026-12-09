@@ -14,6 +14,7 @@ function getClient(): ApiClient {
  * like it does for component-level calls.
  */
 export const routeApi: ApiClient = {
+  getBlob: (path, options) => getClient().getBlob(path, options),
   get: (path, options) => getClient().get(path, options),
   post: (path, body, options) => getClient().post(path, body, options),
   patch: (path, body, options) => getClient().patch(path, body, options),
