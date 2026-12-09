@@ -6,6 +6,7 @@ export function PreviewMatchList({ matches }: { matches: PreviewMatch[] }) {
   }
   return (
     <table className="data-table preview-matches">
+      <caption className="sr-only">Recent messages matching this draft</caption>
       <thead>
         <tr>
           <th scope="col">Sender</th>

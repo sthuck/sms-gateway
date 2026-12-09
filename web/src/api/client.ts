@@ -18,6 +18,11 @@ export class ApiError extends Error {
   }
 }
 
+export type RequestOptions = {
+  /** Abort the underlying fetch, e.g. when a newer request supersedes this one. */
+  signal?: AbortSignal;
+};
+
 export type ApiClientOptions = {
   /** Called on 401 unauthorized (not mfa_required). Default: navigate to /login. */
   onUnauthorized?: () => void;
@@ -31,7 +36,12 @@ export function createApiClient(options: ApiClientOptions = {}) {
   const fetchImpl = options.fetchImpl ?? fetch;
   const getCsrf = options.getCsrfToken ?? (() => readCookie(config.csrfCookieName));
 
-  async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async function request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<T> {
     const headers: Record<string, string> = {
       Accept: "application/json",
     };
@@ -51,6 +61,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
       credentials: "include",
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      ...(signal ? { signal } : {}),
     });
 
     if (response.status === 204) {
@@ -77,10 +88,14 @@ export function createApiClient(options: ApiClientOptions = {}) {
   }
 
   return {
-    get: <T>(path: string) => request<T>("GET", path),
-    post: <T>(path: string, body?: unknown) => request<T>("POST", path, body),
-    patch: <T>(path: string, body?: unknown) => request<T>("PATCH", path, body),
-    delete: <T>(path: string) => request<T>("DELETE", path),
+    get: <T>(path: string, options?: RequestOptions) =>
+      request<T>("GET", path, undefined, options?.signal),
+    post: <T>(path: string, body?: unknown, options?: RequestOptions) =>
+      request<T>("POST", path, body, options?.signal),
+    patch: <T>(path: string, body?: unknown, options?: RequestOptions) =>
+      request<T>("PATCH", path, body, options?.signal),
+    delete: <T>(path: string, options?: RequestOptions) =>
+      request<T>("DELETE", path, undefined, options?.signal),
   };
 }
 

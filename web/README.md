@@ -93,10 +93,19 @@ session like any other call (5xx never does).
 - **Live preview** — `POST /v1/streams:preview` is scheduled from rule change handlers
   (350 ms debounce, newest request wins, stale responses ignored). 400 problem+json
   `errors[]` (e.g. `rules_json[0].pattern`) render inline next to the offending input.
-  Incomplete drafts (blank fields) are not sent.
-- **Detail** — member messages via `GET /v1/streams/{id}/messages` (cursor, **Load more**),
-  edit, delete (with confirm). While `backfill_status` is `pending`/`running` the page polls
-  `GET /v1/streams/{id}`; only the status is shown, there is no progress percentage.
+  Incomplete drafts (blank fields) are not sent. Superseded requests are aborted
+  (`AbortSignal` through the API client), the summary is announced via an `aria-live` region,
+  and stale matches are dimmed while a newer request is pending (cleared on failure).
+- **Detail** — member messages via `GET /v1/streams/{id}/messages` (cursor, **Load more**;
+  **Refresh** keeps loaded pages when the new first page leaves no gap), edit, delete (with
+  confirm). While `backfill_status` is `pending`/`running` the page polls
+  `GET /v1/streams/{id}`: 2 s, backing off to 30 s, paused in background tabs, stopped on 404
+  or after 30 polls (a "Check again" button resumes). Only the status is shown, there is no
+  progress percentage. Network errors in polls and saves never replace the page or lose the
+  draft; only a 401 does anything special.
+- **Sign-in return** — `RequireAuth` passes the wanted path to `/login`; it is kept in
+  `sessionStorage` (path only, same-origin check) across the OIDC redirect and consumed by the
+  `/` route loader.
 
 Session boot uses `GET /v1/auth/me`; server/network errors during boot show
 **Retry** without clearing an existing session (401 still means sign-in required).

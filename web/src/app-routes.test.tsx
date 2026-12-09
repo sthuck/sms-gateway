@@ -1,5 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appRoutes } from "./app-routes";
 
@@ -37,6 +38,7 @@ describe("app routes (data router)", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    sessionStorage.clear();
   });
 
   it("sends anonymous visitors to the login page", async () => {
@@ -109,5 +111,51 @@ describe("app routes (data router)", () => {
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/streams");
     expect(screen.getByText("owner@example.com")).toBeInTheDocument();
+  });
+
+  it("sends an anonymous deep link to /streams to login and remembers the destination", async () => {
+    fetchMock.mockImplementation(async () => json(401, unauthorized));
+    const router = renderApp("/streams?x=1");
+
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/login");
+    expect(router.state.location.state).toEqual({ from: "/streams?x=1" });
+    expect(screen.queryByText("Could not verify session")).not.toBeInTheDocument();
+  });
+
+  it("stores the intended destination before the full-page sign-in redirect", async () => {
+    fetchMock.mockImplementation(async () => json(401, unauthorized));
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    const user = userEvent.setup();
+    renderApp("/streams/new");
+
+    await user.click(await screen.findByRole("button", { name: "Continue to sign in" }));
+    expect(sessionStorage.getItem("sms_gateway_return_path")).toBe("/streams/new");
+    expect(assign).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns to the remembered page after the sign-in round trip lands on /", async () => {
+    sessionStorage.setItem("sms_gateway_return_path", "/streams");
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/v1/auth/me")) return json(200, me);
+      if (url.includes("/v1/streams")) return json(200, { streams: [], limit: 100 });
+      throw new Error(`unexpected ${url}`);
+    });
+    const router = renderApp("/");
+
+    expect(await screen.findByText("No streams yet.")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/streams");
+    expect(sessionStorage.getItem("sms_gateway_return_path")).toBeNull();
+  });
+
+  it("goes straight home when nothing was remembered", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/v1/auth/me")) return json(200, me);
+      throw new Error(`unexpected ${url}`);
+    });
+    const router = renderApp("/");
+    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/");
   });
 });

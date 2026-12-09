@@ -14,10 +14,10 @@ function getClient(): ApiClient {
  * like it does for component-level calls.
  */
 export const routeApi: ApiClient = {
-  get: (path) => getClient().get(path),
-  post: (path, body) => getClient().post(path, body),
-  patch: (path, body) => getClient().patch(path, body),
-  delete: (path) => getClient().delete(path),
+  get: (path, options) => getClient().get(path, options),
+  post: (path, body, options) => getClient().post(path, body, options),
+  patch: (path, body, options) => getClient().patch(path, body, options),
+  delete: (path, options) => getClient().delete(path, options),
 };
 
 /** Register the session-clearing handler; returns an unbind function. */

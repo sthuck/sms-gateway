@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useEffect, useState } from "react";
 import { ApiError } from "../api/client";
 import type { PreviewStreamResponse, ProblemFieldError } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
@@ -29,13 +29,13 @@ const EMPTY: PreviewState = {
 };
 const INCOMPLETE: PreviewState = { ...EMPTY, phase: "incomplete" };
 
-function failureState(previous: PreviewState, error: unknown): PreviewState {
+function failureState(error: unknown): PreviewState {
   const errors = fieldErrorsFromError(error);
   const message = error instanceof ApiError ? error.message : "Preview failed.";
   return {
     phase: "error",
     pending: false,
-    data: errors.length > 0 ? null : previous.data,
+    data: null,
     message,
     errors,
   };
@@ -43,7 +43,7 @@ function failureState(previous: PreviewState, error: unknown): PreviewState {
 
 /**
  * Debounced, latest-wins preview driven from change handlers (call `schedulePreview` with the
- * next draft). Attach `cancelOnUnmountRef` to any element to drop pending work when it unmounts.
+ * next draft). Superseded requests are aborted; pending work is dropped on unmount.
  */
 export function useStreamPreview(initial: PreviewStreamResponse | null) {
   const { api } = useAuth();
@@ -57,7 +57,7 @@ export function useStreamPreview(initial: PreviewStreamResponse | null) {
       onPending: () => setState((prev) => ({ ...prev, pending: true })),
       onResult: (data) =>
         setState({ phase: "ready", pending: false, data, message: null, errors: [] }),
-      onError: (error) => setState((prev) => failureState(prev, error)),
+      onError: (error) => setState(failureState(error)),
     }),
   );
 
@@ -69,13 +69,13 @@ export function useStreamPreview(initial: PreviewStreamResponse | null) {
       debouncer.cancel();
       setState(INCOMPLETE);
     } else {
-      debouncer.schedule(() =>
-        previewStream(api, buildPreviewBody(draft, config.streamPreviewLimit)),
+      debouncer.schedule((signal) =>
+        previewStream(api, buildPreviewBody(draft, config.streamPreviewLimit), { signal }),
       );
     }
   };
 
-  const cancelOnUnmountRef = useCallback(() => () => debouncer.cancel(), [debouncer]);
+  useEffect(() => () => debouncer.cancel(), [debouncer]);
 
-  return { state, schedulePreview, cancelOnUnmountRef };
+  return { state, schedulePreview };
 }

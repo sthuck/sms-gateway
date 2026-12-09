@@ -1,13 +1,12 @@
-import type { DeviceRule } from "../../api/types";
 import { ruleFieldPath } from "../error-paths";
 import { useFieldErrors, useRuleEditor } from "../rule-editor-context";
-import type { RulePath } from "../rules";
+import type { LeafOf, RulePath } from "../rules";
 import { FieldErrorText } from "./FieldErrorText";
 
 type Props = {
-  rule: DeviceRule;
+  rule: LeafOf<"device">;
   path: RulePath;
-  onChange: (rule: DeviceRule) => void;
+  onChange: (rule: LeafOf<"device">) => void;
 };
 
 export function DeviceRuleInput({ rule, path, onChange }: Props) {

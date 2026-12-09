@@ -1,12 +1,14 @@
 import { createContext, useContext } from "react";
-import type { OwnerDevice, StreamRule } from "../api/types";
+import type { OwnerDevice } from "../api/types";
+import type { DraftRule } from "./rules";
 import { errorsAt, type FieldErrorMap } from "./error-paths";
 
 export type RuleEditorValue = {
-  rules: StreamRule[];
+  rules: DraftRule[];
   errors: FieldErrorMap;
   devices: OwnerDevice[];
-  onRulesChange: (rules: StreamRule[]) => void;
+  /** Apply an update to the latest rules (not the rules captured at render). */
+  updateRules: (update: (rules: DraftRule[]) => DraftRule[]) => void;
 };
 
 export const RuleEditorContext = createContext<RuleEditorValue | null>(null);

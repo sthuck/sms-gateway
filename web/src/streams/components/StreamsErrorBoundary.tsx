@@ -1,21 +1,17 @@
 import { Link, useRouteError } from "react-router-dom";
 import { ApiError } from "../../api/client";
+import { failureMessage } from "../failure";
+import { SessionNotice } from "./SessionNotice";
 
 function describe(error: unknown): string {
-  if (error instanceof ApiError) {
-    return error.status === 404 ? "Stream not found." : error.message;
-  }
-  return error instanceof Error ? error.message : "Something went wrong.";
+  if (error instanceof ApiError && error.status === 404) return "Stream not found.";
+  return failureMessage(error) ?? "Something went wrong.";
 }
 
 export function StreamsErrorBoundary() {
   const error = useRouteError();
   if (error instanceof ApiError && error.status === 401) {
-    return (
-      <main className="page">
-        <p>Checking session…</p>
-      </main>
-    );
+    return <SessionNotice mfaRequired={error.code === "mfa_required"} />;
   }
   return (
     <main className="page">

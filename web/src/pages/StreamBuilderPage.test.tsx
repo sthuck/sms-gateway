@@ -122,6 +122,7 @@ describe("StreamBuilderPage", () => {
       [
         PREVIEW_PATH,
         { mode: "rules", rules_json: [{ type: "sender_equals", value: "BANK" }], limit: 200 },
+        { signal: expect.any(AbortSignal) },
       ],
     ]);
     expect(await screen.findByText("Your balance is low")).toBeInTheDocument();
@@ -333,5 +334,135 @@ describe("StreamBuilderPage", () => {
         rules_json: [{ type: "sender_prefix", value: "BANK2" }],
       });
     });
+  });
+
+  it("aborts a superseded preview request", async () => {
+    mockReads();
+    api.post.mockImplementation(() => new Promise(() => {}));
+    const user = setup();
+    renderStreams(api as MockApi, "/streams/new");
+
+    await user.click(await screen.findByRole("button", { name: "Add condition" }));
+    await user.type(screen.getByLabelText("Sender value"), "A");
+    await advance(400);
+    const firstSignal = previewCalls()[0]?.[2].signal as AbortSignal;
+    expect(firstSignal.aborted).toBe(false);
+
+    await user.type(screen.getByLabelText("Sender value"), "B");
+    expect(firstSignal.aborted).toBe(true);
+    await advance(400);
+    expect((previewCalls()[1]?.[2].signal as AbortSignal).aborted).toBe(false);
+  });
+
+  it("drops a pending preview when the builder unmounts", async () => {
+    mockReads();
+    const user = setup();
+    const { router, unmount } = renderStreams(api as MockApi, "/streams/new");
+
+    await user.click(await screen.findByRole("button", { name: "Add condition" }));
+    await user.type(screen.getByLabelText("Sender value"), "A");
+    unmount();
+    await advance(1000);
+    expect(previewCalls()).toHaveLength(0);
+    router.dispose();
+  });
+
+  it("announces the preview summary in a polite live region", async () => {
+    mockReads();
+    api.post.mockResolvedValue(makePreview({ evaluated: 12, matched: 4 }));
+    const user = setup();
+    renderStreams(api as MockApi, "/streams/new");
+
+    await user.click(await screen.findByRole("button", { name: "Add condition" }));
+    await user.type(screen.getByLabelText("Sender value"), "A");
+    await advance(400);
+
+    const status = await screen.findByText("Matched", { exact: false });
+    const region = status.closest("[aria-live]");
+    expect(region).toHaveAttribute("role", "status");
+    expect(region).toHaveAttribute("aria-live", "polite");
+    expect(region).toHaveTextContent("Matched 4 of 12 evaluated");
+  });
+
+  it("clears stale matches when a later preview fails without field errors", async () => {
+    mockReads();
+    api.post
+      .mockResolvedValueOnce(
+        makePreview({
+          evaluated: 5,
+          matched: 1,
+          matches: [
+            {
+              message_id: "44444444-4444-4444-8444-444444444444",
+              sender: "BANK",
+              received_at: "2026-12-02T10:00:00.000Z",
+              body_snippet: "old draft match",
+              matched_rule: null,
+            },
+          ],
+        }),
+      )
+      .mockRejectedValueOnce(new ApiError(500, "Preview exploded"));
+    const user = setup();
+    renderStreams(api as MockApi, "/streams/new");
+
+    await user.click(await screen.findByRole("button", { name: "Add condition" }));
+    await user.type(screen.getByLabelText("Sender value"), "A");
+    await advance(400);
+    expect(await screen.findByText("old draft match")).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Sender value"), "B");
+    await advance(400);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Preview exploded");
+    expect(screen.queryByText("old draft match")).not.toBeInTheDocument();
+    expect(screen.queryByText(/evaluated/)).not.toBeInTheDocument();
+  });
+
+  it("keeps the draft and skips reloading when saving fails on a network error", async () => {
+    mockReads();
+    api.post.mockImplementation(async (path: string) => {
+      if (path === PREVIEW_PATH) return makePreview();
+      throw new TypeError("Failed to fetch");
+    });
+    const user = setup();
+    renderStreams(api as MockApi, "/streams/new");
+
+    await user.type(await screen.findByLabelText("Name"), "Offline");
+    await user.click(screen.getByRole("button", { name: "Add condition" }));
+    await user.type(screen.getByLabelText("Sender value"), "BANK");
+    await advance(400);
+    const getsBefore = api.get.mock.calls.length;
+    const previewsBefore = previewCalls().length;
+
+    await user.click(screen.getByRole("button", { name: "Create stream" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not reach the server");
+    expect(screen.getByLabelText("Name")).toHaveValue("Offline");
+    expect(screen.getByLabelText("Sender value")).toHaveValue("BANK");
+    expect(api.get.mock.calls).toHaveLength(getsBefore);
+    expect(previewCalls()).toHaveLength(previewsBefore);
+  });
+
+  it("keeps DOM identity of keyword inputs and conditions when siblings are removed", async () => {
+    mockReads();
+    const user = setup();
+    renderStreams(api as MockApi, "/streams/new");
+
+    await user.click(await screen.findByRole("button", { name: "Add condition" }));
+    await user.selectOptions(screen.getByLabelText("Condition type"), "body_keyword");
+    await user.click(screen.getByRole("button", { name: "Add keyword" }));
+    const secondKeyword = screen.getByLabelText("Keyword 2");
+    await user.click(screen.getAllByRole("button", { name: "Remove keyword" })[0] as HTMLElement);
+    expect(screen.getByLabelText("Keyword 1")).toBe(secondKeyword);
+
+    await user.click(screen.getByRole("button", { name: "Remove condition" }));
+    await user.click(screen.getByRole("button", { name: "Add condition" }));
+    await user.click(screen.getAllByRole("button", { name: "Add condition" })[0] as HTMLElement);
+    const [first, second] = screen.getAllByLabelText("Sender value");
+    await user.type(first as HTMLElement, "one");
+    await user.type(second as HTMLElement, "two");
+    await user.click(screen.getAllByRole("button", { name: "Remove condition" })[0] as HTMLElement);
+    expect(screen.getByLabelText("Sender value")).toBe(second);
+    expect(screen.getByLabelText("Sender value")).toHaveValue("two");
   });
 });

@@ -1,13 +1,14 @@
-import type { BodyRegexRule, SenderRegexRule } from "../../api/types";
 import { ruleFieldPath } from "../error-paths";
 import { useFieldErrors } from "../rule-editor-context";
-import { MAX_REGEX_PATTERN_LEN, type RulePath } from "../rules";
+import { MAX_REGEX_PATTERN_LEN, type LeafOf, type RulePath } from "../rules";
+
+type PatternRule = LeafOf<"sender_regex" | "body_regex">;
 import { FieldErrorText } from "./FieldErrorText";
 
 type Props = {
-  rule: SenderRegexRule | BodyRegexRule;
+  rule: PatternRule;
   path: RulePath;
-  onChange: (rule: SenderRegexRule | BodyRegexRule) => void;
+  onChange: (rule: PatternRule) => void;
 };
 
 export function PatternRuleInput({ rule, path, onChange }: Props) {

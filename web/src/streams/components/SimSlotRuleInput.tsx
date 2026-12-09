@@ -1,13 +1,12 @@
-import type { SimSlotRule } from "../../api/types";
 import { ruleFieldPath } from "../error-paths";
 import { useFieldErrors } from "../rule-editor-context";
-import { MAX_SIM_SLOT, type RulePath } from "../rules";
+import { MAX_SIM_SLOT, type LeafOf, type RulePath } from "../rules";
 import { FieldErrorText } from "./FieldErrorText";
 
 type Props = {
-  rule: SimSlotRule;
+  rule: LeafOf<"sim_slot">;
   path: RulePath;
-  onChange: (rule: SimSlotRule) => void;
+  onChange: (rule: LeafOf<"sim_slot">) => void;
 };
 
 const SLOTS = Array.from({ length: MAX_SIM_SLOT + 1 }, (_, slot) => slot);

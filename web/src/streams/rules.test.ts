@@ -14,12 +14,19 @@ import {
   removeRuleAt,
   rulesEqual,
   serializeRules,
+  setKeywordAt,
+  addKeyword,
+  removeKeywordAt,
+  toDraftRules,
   updateRuleAt,
+  type DraftKeywordRule,
+  type LeafRule,
+  type DraftRule,
   MAX_RULES_DEPTH,
   MAX_RULES_NODES,
 } from "./rules";
 
-const nested: StreamRule[] = [
+const nestedApi: StreamRule[] = [
   { type: "sender_equals", value: "BANK" },
   {
     type: "or",
@@ -29,31 +36,44 @@ const nested: StreamRule[] = [
     ],
   },
 ];
+const nested = toDraftRules(nestedApi);
 
-function chain(depth: number): StreamRule[] {
+function chain(depth: number): DraftRule[] {
   let rule: StreamRule = { type: "sim_slot", slot: 0 };
   for (let level = 1; level < depth; level += 1) rule = { type: "and", rules: [rule] };
-  return [rule];
+  return toDraftRules([rule]);
 }
+
+const api = (rule: DraftRule | undefined) => (rule ? serializeRules([rule])[0] : undefined);
 
 describe("immutable updates by path", () => {
   it("reads nested nodes", () => {
-    expect(getRuleAt(nested, [1, 1, 0])).toEqual({ type: "sim_slot", slot: 1 });
+    expect(api(getRuleAt(nested, [1, 1, 0]))).toEqual({ type: "sim_slot", slot: 1 });
     expect(getRuleAt(nested, [5])).toBeUndefined();
     expect(getRuleAt(nested, [0, 0])).toBeUndefined();
   });
 
   it("updates a nested node without mutating the original tree", () => {
     const snapshot = structuredClone(nested);
-    const next = updateRuleAt(nested, [1, 0], () => ({ type: "body_regex", pattern: "code" }));
-    expect(getRuleAt(next, [1, 0])).toEqual({ type: "body_regex", pattern: "code" });
+    const next = updateRuleAt(
+      nested,
+      [1, 0],
+      (rule) =>
+        ({
+          ...rule,
+          type: "body_regex",
+          pattern: "code",
+        }) as DraftRule,
+    );
+    expect(api(getRuleAt(next, [1, 0]))).toEqual({ type: "body_regex", pattern: "code" });
+    expect(getRuleAt(next, [1, 0])?.key).toBe(getRuleAt(nested, [1, 0])?.key);
     expect(nested).toEqual(snapshot);
     expect(next[0]).toBe(nested[0]);
   });
 
   it("removes a node by path", () => {
-    expect(removeRuleAt(nested, [1, 0])).toEqual([
-      nested[0],
+    expect(serializeRules(removeRuleAt(nested, [1, 0]))).toEqual([
+      { type: "sender_equals", value: "BANK" },
       { type: "or", rules: [{ type: "and", rules: [{ type: "sim_slot", slot: 1 }] }] },
     ]);
     expect(removeRuleAt(nested, [0])).toHaveLength(1);
@@ -75,23 +95,19 @@ describe("immutable updates by path", () => {
 
 describe("type switching", () => {
   it("keeps compatible text when switching leaf types", () => {
-    expect(changeLeafType({ type: "sender_equals", value: "ACME" }, "sender_prefix")).toEqual({
-      type: "sender_prefix",
-      value: "ACME",
-    });
-    expect(changeLeafType({ type: "sender_regex", pattern: "^a" }, "body_regex")).toEqual({
-      type: "body_regex",
-      pattern: "^a",
-    });
-    expect(changeLeafType({ type: "sender_equals", value: "ACME" }, "sim_slot")).toEqual({
-      type: "sim_slot",
-      slot: 0,
-    });
+    const equals = { ...createLeafRule("sender_equals"), value: "ACME" } as LeafRule;
+    const prefix = changeLeafType(equals, "sender_prefix");
+    expect(api(prefix)).toEqual({ type: "sender_prefix", value: "ACME" });
+    expect(prefix.key).toBe(equals.key);
+    const regex = { ...createLeafRule("sender_regex"), pattern: "^a" } as LeafRule;
+    expect(api(changeLeafType(regex, "body_regex"))).toEqual({ type: "body_regex", pattern: "^a" });
+    expect(api(changeLeafType(equals, "sim_slot"))).toEqual({ type: "sim_slot", slot: 0 });
   });
 
   it("switches a group between and/or keeping children", () => {
     const group = createGroup("and");
-    expect(changeGroupType(group, "or")).toEqual({ type: "or", rules: group.rules });
+    const switched = changeGroupType(group, "or");
+    expect(switched).toEqual({ key: group.key, type: "or", rules: group.rules });
   });
 });
 
@@ -144,8 +160,36 @@ describe("serialization", () => {
     );
   });
 
+  it("assigns unique keys that never reach the API payload", () => {
+    const keys = JSON.stringify(nested.map((rule) => rule.key));
+    expect(new Set(JSON.parse(keys)).size).toBe(2);
+    expect(JSON.stringify(serializeRules(nested))).not.toContain("key");
+  });
+
   it("compares rule trees structurally", () => {
-    expect(rulesEqual(nested, structuredClone(nested))).toBe(true);
+    expect(rulesEqual(nested, toDraftRules(nestedApi))).toBe(true);
+    expect(rulesEqual(nested, nestedApi)).toBe(true);
     expect(rulesEqual(nested, removeRuleAt(nested, [0]))).toBe(false);
+  });
+});
+
+describe("keyword editing", () => {
+  const rule = toDraftRules([
+    { type: "body_keyword", match: "any", keywords: ["a", "b"] },
+  ])[0] as DraftKeywordRule;
+
+  it("keeps stable keys when removing and editing keywords", () => {
+    const [first, second] = rule.keywordKeys;
+    const removed = removeKeywordAt(rule, 0);
+    expect(removed.keywords).toEqual(["b"]);
+    expect(removed.keywordKeys).toEqual([second]);
+    expect(setKeywordAt(removed, 0, "bee").keywordKeys).toEqual([second]);
+    const added = addKeyword(removed);
+    expect(added.keywords).toEqual(["b", ""]);
+    expect(added.keywordKeys[0]).toBe(second);
+    expect(added.keywordKeys[1]).not.toBe(first);
+    expect(serializeRules([added])).toEqual([
+      { type: "body_keyword", match: "any", keywords: ["b", ""] },
+    ]);
   });
 });

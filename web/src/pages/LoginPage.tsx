@@ -1,8 +1,10 @@
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
+import { rememberReturnPath, returnPathFromState } from "../auth/return-path";
 
 export function LoginPage() {
   const { status, bootError, refresh, login } = useAuth();
+  const returnPath = returnPathFromState(useLocation().state);
 
   if (status === "loading") {
     return (
@@ -27,7 +29,7 @@ export function LoginPage() {
   }
 
   if (status === "authenticated") {
-    return <Navigate to="/" replace />;
+    return <Navigate to={returnPath ?? "/"} replace />;
   }
 
   return (
@@ -36,7 +38,14 @@ export function LoginPage() {
       <p className="lede">
         Sign in with your identity provider. Multi-factor authentication is required.
       </p>
-      <button type="button" className="btn btn-primary" onClick={login}>
+      <button
+        type="button"
+        className="btn btn-primary"
+        onClick={() => {
+          rememberReturnPath(returnPath);
+          login();
+        }}
+      >
         Continue to sign in
       </button>
     </main>

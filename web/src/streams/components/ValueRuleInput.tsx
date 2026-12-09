@@ -1,13 +1,14 @@
-import type { SenderEqualsRule, SenderPrefixRule } from "../../api/types";
 import { useFieldErrors } from "../rule-editor-context";
 import { ruleFieldPath } from "../error-paths";
-import { MAX_SENDER_VALUE_LEN, type RulePath } from "../rules";
+import { MAX_SENDER_VALUE_LEN, type LeafOf, type RulePath } from "../rules";
+
+type ValueRule = LeafOf<"sender_equals" | "sender_prefix">;
 import { FieldErrorText } from "./FieldErrorText";
 
 type Props = {
-  rule: SenderEqualsRule | SenderPrefixRule;
+  rule: ValueRule;
   path: RulePath;
-  onChange: (rule: SenderEqualsRule | SenderPrefixRule) => void;
+  onChange: (rule: ValueRule) => void;
 };
 
 export function ValueRuleInput({ rule, path, onChange }: Props) {
