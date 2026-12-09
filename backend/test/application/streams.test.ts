@@ -9,18 +9,19 @@ import {
 import { StreamError } from "../../src/domain/stream/errors.js";
 import { InfrastructureError } from "../../src/domain/errors.js";
 import { Re2SafeRegexCompiler } from "../../src/adapters/re2/index.js";
-import { MemoryStreamRepository } from "./fakes/memory-ports.js";
+import { MemoryShareRepository, MemoryStreamRepository } from "./fakes/memory-ports.js";
 
 const OWNER = "00000000-0000-4000-8000-0000000000aa";
 const OTHER = "00000000-0000-4000-8000-0000000000bb";
 const regex = new Re2SafeRegexCompiler();
 
-function stack(streams = new MemoryStreamRepository()) {
+function stack(streams = new MemoryStreamRepository(), shares = new MemoryShareRepository()) {
   return {
     streams,
+    shares,
     create: new CreateStream({ streams, regex }),
-    list: new ListStreams({ streams }),
-    get: new GetStream({ streams }),
+    list: new ListStreams({ streams, shares }),
+    get: new GetStream({ streams, shares }),
     update: new UpdateStream({ streams, regex }),
     delete: new DeleteStream({ streams }),
   };

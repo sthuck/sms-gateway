@@ -20,6 +20,7 @@ import {
   PgAuditRepository,
   PgMessageRepository,
   PgShareInviteRateLimiter,
+  PgShareReadRateLimiter,
   PgShareRepository,
   PgStreamRepository,
   PgUserRepository,
@@ -53,17 +54,23 @@ export function buildStreamStack(options: BuildStreamStackOptions): StreamStack 
   const users = new PgUserRepository(pool);
   const audit = new PgAuditRepository(pool);
   const shareInviteRateLimiter = new PgShareInviteRateLimiter(pool);
+  const shareReadRateLimiter = new PgShareReadRateLimiter(pool);
   const regex = options.regex ?? new Re2SafeRegexCompiler();
   const bodyCodec = options.bodyCodec ?? new IdentityBodyCodec();
   return {
     useCases: {
       createStream: new CreateStream({ streams, regex }),
-      listStreams: new ListStreams({ streams }),
-      getStream: new GetStream({ streams }),
+      listStreams: new ListStreams({ streams, shares }),
+      getStream: new GetStream({ streams, shares }),
       updateStream: new UpdateStream({ streams, regex }),
       deleteStream: new DeleteStream({ streams }),
       previewStream: new PreviewStream({ messages, bodyCodec, regex }),
-      listStreamMessages: new ListStreamMessages({ streams, bodyCodec }),
+      listStreamMessages: new ListStreamMessages({
+        streams,
+        shares,
+        bodyCodec,
+        shareReadRateLimiter,
+      }),
       inviteStreamShare: new InviteStreamShare({
         shares,
         users,

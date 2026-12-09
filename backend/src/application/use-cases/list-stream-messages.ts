@@ -6,6 +6,7 @@ import {
   encodeStreamResumeCursor,
   type StreamMessageCursor,
 } from "../../domain/stream/cursor.js";
+import { ShareError } from "../../domain/share/index.js";
 import {
   DecryptionError,
   InfrastructureError,
@@ -13,6 +14,8 @@ import {
   isInfrastructureError,
 } from "../../domain/errors.js";
 import type { BodyCodec } from "../../ports/outbound/body-codec.js";
+import type { ShareRepository } from "../../ports/outbound/share-repository.js";
+import type { ShareReadRateLimiter } from "../../ports/outbound/share-read-rate-limiter.js";
 import type {
   StreamMatchedBy,
   StreamMessageOrder,
@@ -27,7 +30,9 @@ export const STREAM_MESSAGE_ORDERS = ["received_at", "sequence"] as const;
 
 export type ListStreamMessagesDeps = {
   streams: StreamRepository;
+  shares: ShareRepository;
   bodyCodec: BodyCodec;
+  shareReadRateLimiter: ShareReadRateLimiter;
 };
 
 export type ListStreamMessagesInput = {
@@ -37,6 +42,8 @@ export type ListStreamMessagesInput = {
   /** Default `received_at` (browse). `sequence` is resume/poll order. */
   order?: StreamMessageOrder;
   cursor?: string;
+  /** Client IP for shared-page audit; null omits. */
+  clientIp?: string | null;
 };
 
 export type StreamMessageDto = {
@@ -53,12 +60,34 @@ export type StreamMessageDto = {
   membershipSeq: number;
 };
 
-export type ListStreamMessagesResult = {
+/** Whitelisted fields for shared-stream pages (no device / SIM / match meta). */
+export type SharedStreamMessageDto = {
+  id: string;
+  sender: string;
+  body: string;
+  receivedAt: Date;
+  direction: MessageDirection;
+  membershipSeq: number;
+};
+
+export type ListStreamMessagesOwnedResult = {
+  shared: false;
   messages: StreamMessageDto[];
   nextCursor: string | null;
   limit: number;
   order: StreamMessageOrder;
 };
+
+export type ListStreamMessagesSharedResult = {
+  shared: true;
+  messages: SharedStreamMessageDto[];
+  nextCursor: string | null;
+  limit: number;
+  order: StreamMessageOrder;
+};
+
+export type ListStreamMessagesResult =
+  ListStreamMessagesOwnedResult | ListStreamMessagesSharedResult;
 
 export class ListStreamMessages {
   constructor(private readonly deps: ListStreamMessagesDeps) {}
@@ -97,6 +126,7 @@ export class ListStreamMessages {
       if (isInfrastructureError(err) || err instanceof InfrastructureError) throw err;
       if (isDecryptionError(err) || err instanceof DecryptionError) throw err;
       if (err instanceof StreamError) throw err;
+      if (err instanceof ShareError) throw err;
       throw InfrastructureError.wrap(err, "stream messages list failed");
     }
   }
@@ -132,24 +162,25 @@ export class ListStreamMessages {
             cursor,
           };
 
-    const result = await this.deps.streams.listMessages(listInput);
-    if (result.messages === null) {
-      throw new StreamError("not_found", 404, "Stream not found");
+    const owned = await this.deps.streams.listMessages(listInput);
+    if (owned.messages !== null) {
+      const page = owned.messages;
+      const hasMore = page.length > limit;
+      const slice = hasMore ? page.slice(0, limit) : page;
+      const last = slice[slice.length - 1];
+      const nextCursor =
+        hasMore && last ? encodeStreamMessageCursor({ t: last.receivedAtUs, id: last.id }) : null;
+
+      return {
+        shared: false,
+        messages: await this.decodeOwnedPage(input.ownerId, slice),
+        nextCursor,
+        limit,
+        order: "received_at",
+      };
     }
 
-    const page = result.messages;
-    const hasMore = page.length > limit;
-    const slice = hasMore ? page.slice(0, limit) : page;
-    const last = slice[slice.length - 1];
-    const nextCursor =
-      hasMore && last ? encodeStreamMessageCursor({ t: last.receivedAtUs, id: last.id }) : null;
-
-    return {
-      messages: await this.decodePage(input.ownerId, slice),
-      nextCursor,
-      limit,
-      order: "received_at",
-    };
+    return this.executeSharedBrowse(input, limit, cursor);
   }
 
   private async executeResume(
@@ -167,12 +198,95 @@ export class ListStreamMessages {
       afterSeq = parsed.value.s;
     }
 
-    const result = await this.deps.streams.listMessages({
+    const owned = await this.deps.streams.listMessages({
       ownerId: input.ownerId,
       streamId: input.streamId,
       limit: limit + 1,
       order: "sequence",
       afterSeq,
+    });
+    if (owned.messages !== null) {
+      const page = owned.messages;
+      const hasMore = page.length > limit;
+      const slice = hasMore ? page.slice(0, limit) : page;
+      const last = slice[slice.length - 1];
+      const nextSeq = last ? last.membershipSeq : afterSeq;
+      const nextCursor = encodeStreamResumeCursor({ s: nextSeq });
+
+      return {
+        shared: false,
+        messages: await this.decodeOwnedPage(input.ownerId, slice),
+        nextCursor,
+        limit,
+        order: "sequence",
+      };
+    }
+
+    return this.executeSharedResume(input, limit, afterSeq);
+  }
+
+  private async executeSharedBrowse(
+    input: ListStreamMessagesInput,
+    limit: number,
+    cursor: StreamMessageCursor | undefined,
+  ): Promise<ListStreamMessagesSharedResult> {
+    await this.requireActiveShare(input.ownerId, input.streamId);
+    await this.ensureSharedReadAllowed(input.ownerId);
+
+    const pageInput =
+      cursor === undefined
+        ? {
+            viewerId: input.ownerId,
+            streamId: input.streamId,
+            limit: limit + 1,
+            order: "received_at" as const,
+            ip: input.clientIp ?? null,
+          }
+        : {
+            viewerId: input.ownerId,
+            streamId: input.streamId,
+            limit: limit + 1,
+            order: "received_at" as const,
+            cursor,
+            ip: input.clientIp ?? null,
+          };
+
+    const result = await this.deps.shares.pageMessages(pageInput);
+    if (result.messages === null) {
+      throw new StreamError("not_found", 404, "Stream not found");
+    }
+
+    const page = result.messages;
+    const hasMore = page.length > limit;
+    const slice = hasMore ? page.slice(0, limit) : page;
+    const last = slice[slice.length - 1];
+    const nextCursor =
+      hasMore && last ? encodeStreamMessageCursor({ t: last.receivedAtUs, id: last.id }) : null;
+
+    return {
+      shared: true,
+      messages: await this.decodeSharedPage(slice),
+      nextCursor,
+      limit,
+      order: "received_at",
+    };
+  }
+
+  private async executeSharedResume(
+    input: ListStreamMessagesInput,
+    limit: number,
+    afterSeq: number,
+  ): Promise<ListStreamMessagesSharedResult> {
+    await this.requireActiveShare(input.ownerId, input.streamId);
+    await this.ensureSharedReadAllowed(input.ownerId);
+
+    const result = await this.deps.shares.pageMessages({
+      viewerId: input.ownerId,
+      streamId: input.streamId,
+      limit: limit + 1,
+      order: "sequence",
+      afterSeq,
+      ip: input.clientIp ?? null,
     });
     if (result.messages === null) {
       throw new StreamError("not_found", 404, "Stream not found");
@@ -182,20 +296,36 @@ export class ListStreamMessages {
     const hasMore = page.length > limit;
     const slice = hasMore ? page.slice(0, limit) : page;
     const last = slice[slice.length - 1];
-    // Always return a resume cursor so clients can poll forever. High-water
-    // mark is the last delivered seq, or the previous afterSeq when empty.
     const nextSeq = last ? last.membershipSeq : afterSeq;
     const nextCursor = encodeStreamResumeCursor({ s: nextSeq });
 
     return {
-      messages: await this.decodePage(input.ownerId, slice),
+      shared: true,
+      messages: await this.decodeSharedPage(slice),
       nextCursor,
       limit,
       order: "sequence",
     };
   }
 
-  private async decodePage(
+  private async requireActiveShare(viewerId: string, streamId: string): Promise<void> {
+    const shared = await this.deps.shares.listSharedStreams(viewerId);
+    if (!shared.some((s) => s.streamId === streamId)) {
+      throw new StreamError("not_found", 404, "Stream not found");
+    }
+  }
+
+  private async ensureSharedReadAllowed(viewerId: string): Promise<void> {
+    const rate = await this.deps.shareReadRateLimiter.checkReadAllowed(viewerId);
+    if (!rate.allowed) {
+      throw new ShareError("rate_limited", 429, "Shared stream read rate limit exceeded", {
+        retryable: true,
+        retryAfterSec: rate.retryAfterSec,
+      });
+    }
+  }
+
+  private async decodeOwnedPage(
     ownerId: string,
     slice: Array<{
       id: string;
@@ -232,6 +362,44 @@ export class ListStreamMessages {
         matchedBy: row.matchedBy,
         confidence: row.confidence,
         streamVersion: row.streamVersion,
+        membershipSeq: row.membershipSeq,
+      });
+    }
+    return messages;
+  }
+
+  /**
+   * Decrypt with each row's owner_id (from the definer function), outside the
+   * viewer's withOwner transaction.
+   */
+  private async decodeSharedPage(
+    slice: Array<{
+      id: string;
+      sender: string;
+      bodyCiphertext: Uint8Array;
+      receivedAt: Date;
+      direction: MessageDirection;
+      deviceId: string;
+      deviceMsgId: string;
+      ownerId: string;
+      membershipSeq: number;
+    }>,
+  ): Promise<SharedStreamMessageDto[]> {
+    const messages: SharedStreamMessageDto[] = [];
+    for (const row of slice) {
+      messages.push({
+        id: row.id,
+        sender: row.sender,
+        body: await this.deps.bodyCodec.decode(
+          {
+            ownerId: row.ownerId,
+            deviceId: row.deviceId,
+            deviceMsgId: row.deviceMsgId,
+          },
+          row.bodyCiphertext,
+        ),
+        receivedAt: row.receivedAt,
+        direction: row.direction,
         membershipSeq: row.membershipSeq,
       });
     }

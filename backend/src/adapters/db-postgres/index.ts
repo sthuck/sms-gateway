@@ -12,6 +12,7 @@ export { PgMessageRepository } from "./message-repository.js";
 export { allocateMembershipSeqs, PgStreamRepository } from "./stream-repository.js";
 export { PgShareRepository } from "./share-repository.js";
 export { PgShareInviteRateLimiter } from "./pg-share-invite-rate-limiter.js";
+export { PgShareReadRateLimiter } from "./pg-share-read-rate-limiter.js";
 export { PgUserKeyRepository } from "./user-key-repository.js";
 export { PgOwnerAccessTokenRepository } from "./owner-access-token-repository.js";
 export { PgAuditRepository } from "./audit-repository.js";

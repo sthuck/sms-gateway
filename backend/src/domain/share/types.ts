@@ -41,6 +41,11 @@ export type IncomingShare = {
 export type SharedStreamListEntry = {
   streamId: string;
   streamName: string;
+  mode: "rules" | "ai" | "hybrid";
+  version: number;
+  backfillStatus: "pending" | "running" | "completed" | "failed";
+  createdAt: Date;
+  updatedAt: Date;
   ownerDisplayName: string | null;
   ownerEmail: string;
   shareId: string;

@@ -238,7 +238,7 @@ describe("stream share grantee use cases (STH-71)", () => {
   it("audits against share.ownerId even when another account shares the owner email (STH-101)", async () => {
     const s = stack();
     // Second account with the same email as the real owner (non-unique users.email).
-    void s.users.create({
+    await s.users.create({
       ownerId: "00000000-0000-4000-8000-0000000000ee",
       email: "alice@example.com",
       mfaEnrolled: true,

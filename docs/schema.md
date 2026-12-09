@@ -346,7 +346,7 @@ See `docs/design/stream-sharing.md` and `docs/adr/0004-stream-sharing.md`.
 | Function | Use |
 | --- | --- |
 | `app.share_list_incoming(viewer)` | Pending (including past-expiry) and active shares for the viewer; joins streams with `s.owner_id = ss.owner_id`. App maps past-due pending → `expired` on read. |
-| `app.shared_stream_list(viewer)` | Viewer's `active` shares as stream-list entries; joins streams with `s.owner_id = ss.owner_id`. |
+| `app.shared_stream_list(viewer)` | Viewer's `active` shares as stream-list entries (id, name, mode, version, backfill_status, timestamps, owner display name/email); joins streams with `s.owner_id = ss.owner_id`. Omits `rules_json` / `ai_prompt`. |
 | `app.share_respond(viewer, share_id, accept)` | Accept or decline a pending, non-expired invite claimed by the viewer. Accept refuses cleanly when another live share already exists for `(stream_id, grantee)`. |
 | `app.share_leave(viewer, share_id)` | Grantee leaves an `active` share. |
 | `app.claim_pending_shares(viewer, account_email)` | At login, bind pending invites whose `invitee_email` matches `lower(account_email)`. Skips invites that would collide with an existing live share for the viewer. No `email_verified` check in v1. |

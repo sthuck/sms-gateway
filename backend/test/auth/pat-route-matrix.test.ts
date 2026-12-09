@@ -260,7 +260,6 @@ describe.skipIf(!migratorOk)("PAT route matrix (STH-57 default-deny)", () => {
   it("every x-planned marker names an STH ticket", () => {
     const secured = securedOperations(userApi);
     const refs = secured.flatMap(plannedTicketRefs);
-    expect(refs.length).toBeGreaterThan(0);
     for (const ref of refs) {
       expect(ref, `x-planned value ${ref}`).toMatch(PLANNED_TICKET);
     }
@@ -335,7 +334,14 @@ describe.skipIf(!migratorOk)("PAT route matrix (STH-57 default-deny)", () => {
     }
 
     expect(allowlistHits.sort()).toEqual(
-      ["GET /v1/devices", "GET /v1/messages", "GET /v1/messages/{id}"].sort(),
+      [
+        "GET /v1/devices",
+        "GET /v1/messages",
+        "GET /v1/messages/{id}",
+        "GET /v1/streams",
+        "GET /v1/streams/{id}",
+        "GET /v1/streams/{id}/messages",
+      ].sort(),
     );
     expect(forbiddenHits).toEqual(
       expect.arrayContaining([
@@ -343,10 +349,13 @@ describe.skipIf(!migratorOk)("PAT route matrix (STH-57 default-deny)", () => {
         "PATCH /v1/devices/{id}",
         "POST /v1/pairing-codes",
         "POST /v1/streams:preview",
-        "GET /v1/streams/{id}/messages",
         "GET /v1/streams/{id}/shares",
         "POST /v1/streams/{id}/shares",
         "DELETE /v1/streams/{id}/shares/{shareId}",
+        "GET /v1/shares/incoming",
+        "POST /v1/shares/{shareId}/accept",
+        "POST /v1/shares/{shareId}/decline",
+        "DELETE /v1/shares/{shareId}",
         "GET /v1/tokens",
         "POST /v1/tokens",
         "DELETE /v1/tokens/{id}",

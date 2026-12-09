@@ -54,6 +54,9 @@ export const OWNER_PAT_READ_ALLOWLIST = [
   { method: "GET", url: "/v1/messages" },
   { method: "GET", url: "/v1/messages/:id" },
   { method: "GET", url: "/v1/devices" },
+  { method: "GET", url: "/v1/streams" },
+  { method: "GET", url: "/v1/streams/:id" },
+  { method: "GET", url: "/v1/streams/:id/messages" },
 ] as const;
 
 export const PAT_READONLY_DETAIL =

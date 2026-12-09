@@ -1,0 +1,169 @@
+import { describe, expect, it } from "vitest";
+import {
+  GetStream,
+  ListStreamMessages,
+  ListStreams,
+} from "../../src/application/use-cases/index.js";
+import type { RateLimitDecision } from "../../src/domain/device/types.js";
+import { ShareError } from "../../src/domain/share/index.js";
+import type { ShareReadRateLimiter } from "../../src/ports/outbound/share-read-rate-limiter.js";
+import {
+  MemoryBodyCodec,
+  MemoryShareRepository,
+  MemoryStreamRepository,
+} from "./fakes/memory-ports.js";
+
+const OWNER = "00000000-0000-4000-8000-0000000000aa";
+const GRANTEE = "00000000-0000-4000-8000-0000000000bb";
+const STREAM = "00000000-0000-4000-8000-0000000000cc";
+const MSG = "00000000-0000-4000-8000-0000000000m1";
+const DEVICE = "00000000-0000-4000-8000-0000000000d1";
+
+class MemoryReadLimiter implements ShareReadRateLimiter {
+  allowed = true;
+  calls = 0;
+  async checkReadAllowed(_viewerId: string): Promise<RateLimitDecision> {
+    this.calls += 1;
+    if (!this.allowed) {
+      return { allowed: false, limit: 120, remaining: 0, resetSec: 60, retryAfterSec: 60 };
+    }
+    return { allowed: true, limit: 120, remaining: 119, resetSec: 60, retryAfterSec: 0 };
+  }
+}
+
+describe("shared stream list/get/messages use cases (STH-73)", () => {
+  it("merges owned and shared streams; shared omit rules", async () => {
+    const streams = new MemoryStreamRepository();
+    const shares = new MemoryShareRepository();
+    const created = await streams.insert({
+      ownerId: OWNER,
+      name: "Own",
+      mode: "rules",
+      rulesJson: [],
+      aiPrompt: null,
+    });
+    shares.seedStreamMeta(STREAM, {
+      name: "Shared",
+      ownerDisplayName: "Alice",
+      ownerEmail: "alice@example.com",
+      mode: "rules",
+      version: 2,
+      backfillStatus: "completed",
+      createdAt: new Date("2026-01-01T00:00:00.000Z"),
+      updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+    });
+    const inserted = await shares.insert({
+      ownerId: OWNER,
+      streamId: STREAM,
+      inviteeEmail: "kid@example.com",
+      granteeId: GRANTEE,
+    });
+    expect(inserted?.outcome).toBe("created");
+    if (inserted?.outcome === "created") {
+      inserted.share.status = "active";
+      inserted.share.acceptedAt = new Date();
+    }
+
+    const list = new ListStreams({ streams, shares });
+    const forOwner = await list.execute({ ownerId: OWNER });
+    expect(forOwner.map((s) => ({ id: s.id, shared: s.shared }))).toEqual([
+      { id: created.id, shared: false },
+    ]);
+
+    const forGrantee = await list.execute({ ownerId: GRANTEE });
+    expect(forGrantee).toHaveLength(1);
+    expect(forGrantee[0]).toMatchObject({
+      shared: true,
+      id: STREAM,
+      name: "Shared",
+      owner: { displayName: "Alice", email: "alice@example.com" },
+    });
+    expect(forGrantee[0]).not.toHaveProperty("rulesJson");
+    expect(forGrantee[0]).not.toHaveProperty("aiPrompt");
+
+    const get = new GetStream({ streams, shares });
+    const shared = await get.execute({ ownerId: GRANTEE, streamId: STREAM });
+    expect(shared.shared).toBe(true);
+    await expect(get.execute({ ownerId: GRANTEE, streamId: created.id })).rejects.toMatchObject({
+      code: "not_found",
+      status: 404,
+    });
+  });
+
+  it("reads shared messages with owner DEK context and rate-limits", async () => {
+    const streams = new MemoryStreamRepository();
+    const shares = new MemoryShareRepository();
+    const codec = new MemoryBodyCodec();
+    const rateLimiter = new MemoryReadLimiter();
+    shares.seedStreamMeta(STREAM, {
+      name: "Shared",
+      ownerDisplayName: "Alice",
+      ownerEmail: "alice@example.com",
+    });
+    const inserted = await shares.insert({
+      ownerId: OWNER,
+      streamId: STREAM,
+      inviteeEmail: "kid@example.com",
+      granteeId: GRANTEE,
+    });
+    if (inserted?.outcome === "created") {
+      inserted.share.status = "active";
+      inserted.share.acceptedAt = new Date();
+    }
+    const receivedAt = new Date("2026-01-01T00:00:00.000Z");
+    shares.seedMessages(STREAM, [
+      {
+        id: MSG,
+        sender: "+1",
+        bodyCiphertext: new TextEncoder().encode("hello"),
+        receivedAt,
+        receivedAtUs: receivedAt.getTime() * 1000,
+        direction: "inbound",
+        deviceId: DEVICE,
+        deviceMsgId: "m1",
+        ownerId: OWNER,
+        membershipSeq: 1,
+      },
+    ]);
+
+    const useCase = new ListStreamMessages({
+      streams,
+      shares,
+      bodyCodec: codec,
+      shareReadRateLimiter: rateLimiter,
+    });
+    const page = await useCase.execute({
+      ownerId: GRANTEE,
+      streamId: STREAM,
+      clientIp: "127.0.0.1",
+    });
+    expect(page.shared).toBe(true);
+    expect(page.messages).toEqual([
+      expect.objectContaining({
+        id: MSG,
+        body: "hello",
+        sender: "+1",
+        direction: "inbound",
+        membershipSeq: 1,
+      }),
+    ]);
+    expect(page.messages[0]).not.toHaveProperty("deviceId");
+    expect(shares.auditReads).toHaveLength(1);
+    expect(shares.auditReads[0]).toMatchObject({
+      ownerId: OWNER,
+      viewerId: GRANTEE,
+      streamId: STREAM,
+      messageCount: 1,
+    });
+    expect(rateLimiter.calls).toBe(1);
+
+    rateLimiter.allowed = false;
+    await expect(useCase.execute({ ownerId: GRANTEE, streamId: STREAM })).rejects.toBeInstanceOf(
+      ShareError,
+    );
+    await expect(useCase.execute({ ownerId: GRANTEE, streamId: STREAM })).rejects.toMatchObject({
+      code: "rate_limited",
+      status: 429,
+    });
+  });
+});

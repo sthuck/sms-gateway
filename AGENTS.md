@@ -140,7 +140,7 @@ Read `backend/docs/architecture-layers.md` and `backend/docs/rca/STH-46-infra-er
 
 - User/owner guards live in `backend/src/adapters/http-fastify/auth-plugin.ts`:
   - `requireUserAuth` / `requireOwnerWriteAuth`: accepts session cookie (with `Origin` + double-submit `X-CSRF-Token` check on unsafe methods) or OIDC Bearer JWT. **Rejects owner PATs with `403 forbidden` by default.**
-  - `requireOwnerReadAuth`: also accepts owner PATs (`smsg_pat_<uuid>_<secret>`), **strictly limited** to `OWNER_PAT_READ_ALLOWLIST`: `GET /v1/messages`, `GET /v1/messages/:id`, `GET /v1/devices`.
+  - `requireOwnerReadAuth`: also accepts owner PATs (`smsg_pat_<uuid>_<secret>`), **strictly limited** to `OWNER_PAT_READ_ALLOWLIST`: `GET /v1/messages`, `GET /v1/messages/:id`, `GET /v1/devices`, `GET /v1/streams`, `GET /v1/streams/:id`, `GET /v1/streams/:id/messages` (including actively shared streams).
   - Keep `OWNER_PAT_READ_ALLOWLIST`, route `preHandler`s, and `bearerAuth` security annotations in `docs/contracts/user-api.yaml` synchronized — `backend/test/auth/pat-route-matrix.test.ts` asserts parity across every secured OpenAPI route.
 - Device endpoints use `deviceAuthPreHandler()` (`src/adapters/http-fastify/device-plugin.ts`), verifying ES256 signatures over captured raw JSON body bytes, replay cache, and live DB revocation status (never cached). User credentials are never accepted on device routes, and device signatures never satisfy user routes.
 - Client IP must come from Fastify `request.ip` configured via `TRUST_PROXY` — never parse `X-Forwarded-For` manually.

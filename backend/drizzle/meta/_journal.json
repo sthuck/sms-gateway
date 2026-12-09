@@ -71,6 +71,13 @@
       "when": 1796806289401,
       "tag": "0009_share_respond_leave_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796806289402,
+      "tag": "0010_shared_stream_list_fields",
+      "breakpoints": true
     }
   ]
 }

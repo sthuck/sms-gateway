@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import { ListStreamMessages, PreviewStream } from "../../src/application/use-cases/index.js";
 import { StreamError } from "../../src/domain/stream/errors.js";
 import { Re2SafeRegexCompiler } from "../../src/adapters/re2/index.js";
+import type { RateLimitDecision } from "../../src/domain/device/types.js";
+import type { ShareReadRateLimiter } from "../../src/ports/outbound/share-read-rate-limiter.js";
 import {
   MemoryBodyCodec,
   MemoryMessageRepository,
+  MemoryShareRepository,
   MemoryStreamRepository,
 } from "./fakes/memory-ports.js";
 
@@ -13,6 +16,21 @@ const OTHER = "00000000-0000-4000-8000-0000000000bb";
 const DEVICE = "11111111-1111-4111-8111-111111111111";
 const regex = new Re2SafeRegexCompiler();
 const codec = new MemoryBodyCodec();
+
+class AllowAllShareReads implements ShareReadRateLimiter {
+  async checkReadAllowed(_viewerId: string): Promise<RateLimitDecision> {
+    return { allowed: true, limit: 120, remaining: 119, resetSec: 60, retryAfterSec: 0 };
+  }
+}
+
+function listMessages(streams: MemoryStreamRepository) {
+  return new ListStreamMessages({
+    streams,
+    shares: new MemoryShareRepository(),
+    bodyCodec: codec,
+    shareReadRateLimiter: new AllowAllShareReads(),
+  });
+}
 
 async function seedMessages(messages: MemoryMessageRepository, count: number, matchEvery = 10) {
   for (let i = 0; i < count; i += 1) {
@@ -171,8 +189,9 @@ describe("ListStreamMessages use case", () => {
       });
     }
 
-    const list = new ListStreamMessages({ streams, bodyCodec: codec });
+    const list = listMessages(streams);
     const page1 = await list.execute({ ownerId: OWNER, streamId: created.id, limit: 2 });
+    expect(page1.shared).toBe(false);
     expect(page1.messages).toHaveLength(2);
     expect(page1.nextCursor).toBeTruthy();
     expect(page1.messages.map((m) => m.body)).toEqual(["body-4", "body-3"]);
@@ -207,7 +226,7 @@ describe("ListStreamMessages use case", () => {
       rulesJson: [],
       aiPrompt: null,
     });
-    const list = new ListStreamMessages({ streams, bodyCodec: codec });
+    const list = listMessages(streams);
     await expect(list.execute({ ownerId: OTHER, streamId: created.id })).rejects.toBeInstanceOf(
       StreamError,
     );
