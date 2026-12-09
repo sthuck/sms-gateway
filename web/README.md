@@ -7,6 +7,9 @@ Minimal React (Vite + TypeScript) owner UI for SMS Gateway (Linear **STH-16**).
 **Part B:** inbox (list, search, message detail + delete), devices list (rename,
 revoke), personal access tokens (create once / revoke), nav + home links.
 
+**Part C (STH-25):** streams — list, stream builder with live match preview,
+stream detail (member messages, backfill status, edit/delete).
+
 ## Same-origin API (cookies + CSRF)
 
 The browser talks to `/v1/*` on the **same origin** as the SPA. Session
@@ -45,12 +48,13 @@ pnpm --filter @sms-gateway/web build
 
 ## Config (no secrets in the bundle)
 
-| Variable                | Purpose                                                                                                             |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `VITE_API_BASE_URL`     | Optional absolute API origin. Leave empty for same-origin / Vite proxy.                                             |
-| `VITE_APK_DOWNLOAD_URL` | Optional APK / install-instructions URL. **Placeholder until Android release publishes one** — do not invent a URL. |
-| `VITE_DEV_API_PROXY`    | Dev-only proxy target (default `http://127.0.0.1:8080`).                                                            |
-| `VITE_CSRF_COOKIE_NAME` | CSRF double-submit cookie name read for unsafe API calls (default `sms_csrf`).                                      |
+| Variable                  | Purpose                                                                                                                       |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `VITE_API_BASE_URL`       | Optional absolute API origin. Leave empty for same-origin / Vite proxy.                                                       |
+| `VITE_APK_DOWNLOAD_URL`   | Optional APK / install-instructions URL. **Placeholder until Android release publishes one** — do not invent a URL.           |
+| `VITE_DEV_API_PROXY`      | Dev-only proxy target (default `http://127.0.0.1:8080`).                                                                      |
+| `VITE_STREAMS_AI_ENABLED` | `true` reveals the AI / hybrid stream mode placeholder in the builder. Off by default (AI classification is not implemented). |
+| `VITE_CSRF_COOKIE_NAME`   | CSRF double-submit cookie name read for unsafe API calls (default `sms_csrf`).                                                |
 
 ## Pairing page
 
@@ -69,6 +73,30 @@ pnpm --filter @sms-gateway/web build
   more**), rename (`PATCH`), revoke (`POST …/revoke`).
 - **Tokens** — list/create/revoke; the secret is shown once in-page (not stored in
   the browser).
+
+## Streams
+
+Routes: `/streams`, `/streams/new`, `/streams/:streamId`, `/streams/:streamId/edit`.
+The app uses React Router's data router (`createBrowserRouter`); streams pages load data
+in route **loaders**, save/delete through route **actions**, and use **fetchers** for
+"Load more" and backfill polling. Loaders run outside React, so they use
+`api/route-client.ts`; a `401` there is forwarded to `AuthProvider` and clears the
+session like any other call (5xx never does).
+
+- **List** — name, mode and backfill status badge (`pending`/`running`/`completed`/`failed`).
+  No per-stream counts (the API has no such field).
+- **Builder** — name plus conditions. The top-level `rules_json` array is an implicit AND;
+  nested AND/OR groups are supported up to the API limits (depth 8, 64 nodes). Leaf types:
+  `sender_equals`, `sender_prefix`, `sender_regex`, `body_keyword`, `body_regex`, `device`,
+  `sim_slot`. Pure logic lives in `src/streams/` (`rules.ts` immutable path updates,
+  `error-paths.ts` API error path mapping, `latest-wins.ts` debounce + latest-wins).
+- **Live preview** — `POST /v1/streams:preview` is scheduled from rule change handlers
+  (350 ms debounce, newest request wins, stale responses ignored). 400 problem+json
+  `errors[]` (e.g. `rules_json[0].pattern`) render inline next to the offending input.
+  Incomplete drafts (blank fields) are not sent.
+- **Detail** — member messages via `GET /v1/streams/{id}/messages` (cursor, **Load more**),
+  edit, delete (with confirm). While `backfill_status` is `pending`/`running` the page polls
+  `GET /v1/streams/{id}`; only the status is shown, there is no progress percentage.
 
 Session boot uses `GET /v1/auth/me`; server/network errors during boot show
 **Retry** without clearing an existing session (401 still means sign-in required).
