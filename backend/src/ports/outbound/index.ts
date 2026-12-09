@@ -42,6 +42,7 @@ export type {
 } from "./stream-repository.js";
 export type {
   InsertStreamShareInput,
+  InsertStreamShareResult,
   ListIncomingSharesInput,
   ShareRepository,
   SharedStreamPageBrowseInput,

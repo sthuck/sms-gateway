@@ -217,7 +217,7 @@ export type StreamMessageList = {
   order: "received_at" | "sequence";
 };
 
-export type ShareStatus = "pending" | "active" | "declined" | "revoked";
+export type ShareStatus = "pending" | "active" | "declined" | "revoked" | "expired";
 
 export type StreamShare = {
   id: string;

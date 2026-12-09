@@ -90,7 +90,8 @@ notifications to the grantee, and sending invite emails.
    IdP can be made to assert `email_verified`).
 6. **No email is sent in v1** (no mail infra). The Share dialog tells the owner
    to send the person the app URL. A later ticket can add email via SMTP.
-7. Expired invites are treated as expired at read time (no sweeper needed).
+7. Expired invites are treated as `expired` at read time (no sweeper needed;
+   the DB row stays `pending`).
    Self-invite is rejected.
 
 ## 5. Data model and migrations
@@ -105,10 +106,10 @@ an unused table.
 stream_shares
   id               uuid pk default gen_random_uuid()
   owner_id         uuid not null  -> users(id) ON DELETE CASCADE   -- stream owner; RLS column
-  stream_id        uuid not null  -> streams(id) ON DELETE CASCADE
+  stream_id        uuid not null
   invitee_email    text not null                                    -- lowercased
   grantee_id       uuid null      -> users(id) ON DELETE CASCADE
-  status           share_status not null default 'pending'          -- pending|active|declined|revoked
+  status           share_status not null default 'pending'          -- pending|active|declined|revoked (DB)
   invited_at       timestamptz not null default now()
   expires_at       timestamptz not null default now() + interval '14 days'
   accepted_at      timestamptz null
@@ -116,10 +117,19 @@ stream_shares
   ended_by         uuid null                                        -- owner or grantee user id
   last_read_at     timestamptz null
   CHECK (status <> 'active' OR grantee_id IS NOT NULL)
+  CHECK (grantee_id IS DISTINCT FROM owner_id)
+  -- Composite FK pins share owner to stream owner (FK checks bypass RLS):
+  FOREIGN KEY (stream_id, owner_id) REFERENCES streams(id, owner_id) ON DELETE CASCADE
+  -- streams also has UNIQUE (id, owner_id) to support that FK.
   UNIQUE (stream_id, invitee_email) WHERE status IN ('pending','active')
+  UNIQUE (stream_id, grantee_id) WHERE grantee_id IS NOT NULL AND status IN ('pending','active')
   INDEX (owner_id, stream_id)
   INDEX (grantee_id, status) WHERE grantee_id IS NOT NULL
 ```
+
+API `ShareStatus` also includes `expired`, computed on read when a stored
+`pending` row has `expires_at < now()`. No sweeper and no stored status change.
+Owner and invitee list endpoints return that effective status.
 
 There are no `include_history`, `visible_from` or masking columns.
 

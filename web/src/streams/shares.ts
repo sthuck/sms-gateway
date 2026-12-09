@@ -1,7 +1,7 @@
 import type { ShareStatus, StreamShare } from "../api/types";
 
-/** What the owner sees: the API statuses plus `expired`, derived from `expires_at` at read time. */
-export type ShareDisplayStatus = ShareStatus | "expired";
+/** Owner-facing status; `expired` may come from the API or be derived from `expires_at`. */
+export type ShareDisplayStatus = ShareStatus;
 
 export const SHARE_STATUS_LABELS: Record<ShareDisplayStatus, string> = {
   pending: "Pending",
@@ -12,6 +12,7 @@ export const SHARE_STATUS_LABELS: Record<ShareDisplayStatus, string> = {
 };
 
 export function displayShareStatus(share: StreamShare, now: number): ShareDisplayStatus {
+  if (share.status === "expired") return "expired";
   if (share.status === "pending" && Date.parse(share.expires_at) <= now) return "expired";
   return share.status;
 }

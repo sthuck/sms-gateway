@@ -185,7 +185,7 @@ erDiagram
 | `messages` | UNIQUE `(device_id, device_msg_id)` (idempotency). `device_msg_id` ≤ 128 chars. |
 | `streams` | `mode`: `rules` \| `ai` \| `hybrid`. `last_membership_seq` is the high-water mark for commit-ordered membership sequence allocation (STH-80). |
 | `stream_membership` | Composite PK `(stream_id, message_id)`; `owner_id` denormalised for RLS. `membership_seq` is a per-stream monotonic join sequence (unique with `stream_id`) used by resume/poll cursors (`order=sequence`). |
-| `stream_shares` | Per-stream read-only sharing (Phase 7 / STH-68). `status`: `pending` \| `active` \| `declined` \| `revoked`. RLS on stream `owner_id`; grantee access via `SECURITY DEFINER` only. See `docs/design/stream-sharing.md`. |
+| `stream_shares` | Per-stream read-only sharing (Phase 7 / STH-68 / STH-83). Stored `status`: `pending` \| `active` \| `declined` \| `revoked`. API may show `expired` on read for past-due pending invites. Composite FK `(stream_id, owner_id) → streams(id, owner_id)`; partial unique `(stream_id, grantee_id)` for live shares. RLS on stream `owner_id`; grantee access via `SECURITY DEFINER` only. See `docs/design/stream-sharing.md`. |
 | `agent_clients` | `api_key` (hash + prefix) or `oauth` (`client_id` + redirect URIs). |
 | `agent_grants` | Scopes default `stream:read`. |
 | `audit_log` | Actor is `user` \| `device` \| `agent`. |
@@ -345,12 +345,12 @@ See `docs/design/stream-sharing.md` and `docs/adr/0004-stream-sharing.md`.
 
 | Function | Use |
 | --- | --- |
-| `app.share_list_incoming(viewer)` | Pending invites and active shares for the viewer (share id, stream id/name, inviter display name/email, status, dates). |
-| `app.shared_stream_list(viewer)` | Viewer's `active` shares as stream-list entries (stream id, name, owner display name/email) for merging into `GET /v1/streams`. |
-| `app.share_respond(viewer, share_id, accept)` | Accept or decline a pending, non-expired invite claimed by the viewer. |
+| `app.share_list_incoming(viewer)` | Pending (including past-expiry) and active shares for the viewer; joins streams with `s.owner_id = ss.owner_id`. App maps past-due pending → `expired` on read. |
+| `app.shared_stream_list(viewer)` | Viewer's `active` shares as stream-list entries; joins streams with `s.owner_id = ss.owner_id`. |
+| `app.share_respond(viewer, share_id, accept)` | Accept or decline a pending, non-expired invite claimed by the viewer. Accept refuses cleanly when another live share already exists for `(stream_id, grantee)`. |
 | `app.share_leave(viewer, share_id)` | Grantee leaves an `active` share. |
-| `app.claim_pending_shares(viewer, account_email)` | At login, bind pending invites whose `invitee_email` matches the account email (case-insensitive). No `email_verified` check in v1. |
-| `app.shared_stream_page(viewer, stream_id, limit, order, cursor_t, cursor_id, after_seq, ip)` | Sole cross-tenant message read. Requires an `active` share; joins `stream_membership` to `messages`; returns ciphertext + decrypt context (`owner_id`, `device_id`, `device_msg_id`) plus `membership_seq`. `order` mirrors owned stream reads: `received_at` (browse keyset) or `sequence` (exclusive `after_seq` resume, STH-80). Writes `share.read` audit and bumps `last_read_at` in the same transaction. |
+| `app.claim_pending_shares(viewer, account_email)` | At login, bind pending invites whose `invitee_email` matches `lower(account_email)`. Skips invites that would collide with an existing live share for the viewer. No `email_verified` check in v1. |
+| `app.shared_stream_page(viewer, stream_id, limit, order, cursor_t, cursor_id, after_seq, ip)` | Sole cross-tenant message read. Requires an `active` share pinned to the stream owner; clamps `limit` to 1..101; `RAISE`s on unknown `order`. Returns ciphertext + decrypt context (`owner_id`, `device_id`, `device_msg_id`) plus `membership_seq`. Writes `share.read` audit and bumps `last_read_at` in the same transaction. |
 
 ## Membership sequence allocation (STH-80)
 

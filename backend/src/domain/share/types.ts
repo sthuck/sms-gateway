@@ -1,5 +1,12 @@
-/** Share invite / access status (Phase 7). */
-export type ShareStatus = "pending" | "active" | "declined" | "revoked";
+/**
+ * Share invite / access status (Phase 7).
+ * `expired` is computed on read for pending rows past `expires_at`; it is never
+ * stored in the `share_status` DB enum.
+ */
+export type ShareStatus = "pending" | "active" | "declined" | "revoked" | "expired";
+
+/** Stored DB enum values (no `expired`). */
+export type StoredShareStatus = "pending" | "active" | "declined" | "revoked";
 
 /** Owner-facing share row (`grantee_id` never exposed on the wire). */
 export type StreamShare = {

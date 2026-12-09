@@ -16,6 +16,17 @@ export type InsertStreamShareInput = {
   expiresAt?: Date;
 };
 
+/**
+ * Owner invite result (STH-84).
+ * - `created`: new pending row; safe to map to the 201 body.
+ * - `existing`: a live share already covers this stream/email or grantee — do
+ *   **not** expose that row. HTTP builds a uniform 201 from the request only
+ *   (requested email, `pending`, normal expiry; any id must be synthetic).
+ * - `null`: stream missing under the owner (caller → 404).
+ */
+export type InsertStreamShareResult =
+  { outcome: "created"; share: StreamShare } | { outcome: "existing" } | null;
+
 export type ListIncomingSharesInput = {
   viewerId: string;
 };
@@ -48,17 +59,26 @@ export type SharedStreamPageResult = {
 };
 
 /**
- * Stream sharing persistence (Phase 7 / STH-69).
+ * Stream sharing persistence (Phase 7 / STH-69 / STH-83 / STH-84).
  *
  * - Owner-scoped methods run under RLS (`withOwner`).
  * - Grantee-side methods call `SECURITY DEFINER` functions (no owner GUC).
  * - `null` / `false` / empty = domain absence or refused transition only.
- * - Infra failures MUST throw `InfrastructureError`.
+ * - Constraint / validation failures throw `ShareError` (4xx-class); infra
+ *   failures MUST throw `InfrastructureError`.
+ * - `SharedStreamMessage` includes `deviceId` / `deviceMsgId` / `ownerId` for
+ *   decrypt context. STH-73 must strip those before HTTP (`user-api.yaml`
+ *   shared message fields are only id/sender/body/received_at/direction/
+ *   membership_seq).
  */
 export type ShareRepository = {
-  /** Insert a pending share for a stream the owner can see. */
-  insert(input: InsertStreamShareInput): Promise<StreamShare | null>;
-  /** List all shares for a stream owned by the caller. */
+  /**
+   * Insert a pending share for a stream the owner can see.
+   * Retires expired pending rows for the same (stream, email|grantee) first.
+   * Duplicate live share → `{ outcome: "existing" }` with no row data (STH-84).
+   */
+  insert(input: InsertStreamShareInput): Promise<InsertStreamShareResult>;
+  /** List all shares for a stream owned by the caller (`expired` computed on read). */
   listByStream(ownerId: string, streamId: string): Promise<StreamShare[] | null>;
   /**
    * Cancel a pending invite or revoke an active share. Idempotent: already
@@ -74,7 +94,8 @@ export type ShareRepository = {
   listSharedStreams(viewerId: string): Promise<SharedStreamListEntry[]>;
   /**
    * Accept or decline a pending, non-expired invite claimed by the viewer.
-   * Returns `null` when refused (wrong viewer, not pending, expired).
+   * Returns `null` when refused (wrong viewer, not pending, expired, or
+   * accept would create a second live share for the same grantee/stream).
    */
   respond(input: { viewerId: string; shareId: string; accept: boolean }): Promise<{
     shareId: string;
@@ -92,6 +113,7 @@ export type ShareRepository = {
   }): Promise<{ shareId: string; streamId: string; endedAt: Date } | null>;
   /**
    * Bind pending invites whose invitee_email matches account email (login claim).
+   * Skips invites that would collide with an existing live share for the viewer.
    */
   claimPending(input: {
     viewerId: string;
@@ -100,6 +122,7 @@ export type ShareRepository = {
   /**
    * Cross-tenant shared stream page via `app.shared_stream_page`.
    * Returns `{ messages: null }` when the viewer has no active share.
+   * Invalid `order` throws `ShareError` (400); limit is clamped in SQL.
    */
   pageMessages(input: SharedStreamPageInput): Promise<SharedStreamPageResult>;
 };
