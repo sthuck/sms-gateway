@@ -1,11 +1,13 @@
 import type { Pool, PoolClient } from "pg";
+import { effectiveShareStatus, ShareError } from "../../domain/share/index.js";
 import type {
   IncomingShare,
   SharedStreamListEntry,
   SharedStreamMessage,
-  ShareStatus,
+  StoredShareStatus,
   StreamShare,
 } from "../../domain/share/types.js";
+import { InfrastructureError } from "../../domain/errors.js";
 import type {
   InsertStreamShareInput,
   ListIncomingSharesInput,
@@ -13,7 +15,6 @@ import type {
   SharedStreamPageInput,
   SharedStreamPageResult,
 } from "../../ports/outbound/share-repository.js";
-import { withDbInfra } from "./infra.js";
 import { withOwner } from "./with-owner.js";
 
 type ShareRow = {
@@ -22,7 +23,7 @@ type ShareRow = {
   stream_id: string;
   invitee_email: string;
   grantee_id: string | null;
-  status: ShareStatus;
+  status: StoredShareStatus;
   invited_at: Date;
   expires_at: Date;
   accepted_at: Date | null;
@@ -35,7 +36,7 @@ type IncomingRow = {
   share_id: string;
   stream_id: string;
   stream_name: string;
-  status: ShareStatus;
+  status: StoredShareStatus;
   invited_at: Date;
   expires_at: Date;
   accepted_at: Date | null;
@@ -78,7 +79,7 @@ function mapShare(row: ShareRow): StreamShare {
     streamId: row.stream_id,
     inviteeEmail: row.invitee_email,
     granteeId: row.grantee_id,
-    status: row.status,
+    status: effectiveShareStatus(row.status, row.expires_at),
     invitedAt: row.invited_at,
     expiresAt: row.expires_at,
     acceptedAt: row.accepted_at,
@@ -93,7 +94,7 @@ function mapIncoming(row: IncomingRow): IncomingShare {
     shareId: row.share_id,
     streamId: row.stream_id,
     streamName: row.stream_name,
-    status: row.status,
+    status: effectiveShareStatus(row.status, row.expires_at),
     invitedAt: row.invited_at,
     expiresAt: row.expires_at,
     acceptedAt: row.accepted_at,
@@ -128,62 +129,159 @@ function mapPageRow(row: PageRow): SharedStreamMessage {
   };
 }
 
+function pgErrorCode(err: unknown): string | undefined {
+  let cur: unknown = err;
+  for (let i = 0; i < 4 && cur; i += 1) {
+    if (typeof cur === "object" && cur !== null && "code" in cur) {
+      const code = (cur as { code?: unknown }).code;
+      if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) return code;
+    }
+    if (typeof cur === "object" && cur !== null && "cause" in cur) {
+      cur = (cur as { cause?: unknown }).cause;
+      continue;
+    }
+    break;
+  }
+  return undefined;
+}
+
+function isShareConstraintViolation(err: unknown): boolean {
+  const code = pgErrorCode(err);
+  // 23503 foreign_key_violation, 23514 check_violation
+  return code === "23503" || code === "23514";
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  return pgErrorCode(err) === "23505";
+}
+
 const SHARE_SELECT = `
   id, owner_id, stream_id, invitee_email, grantee_id, status,
   invited_at, expires_at, accepted_at, ended_at, ended_by, last_read_at
 `;
 
+async function findLiveDuplicate(
+  client: PoolClient,
+  streamId: string,
+  opts: { inviteeEmail?: string; granteeId?: string | null },
+): Promise<StreamShare | null> {
+  if (opts.granteeId) {
+    const byGrantee = await client.query<ShareRow>(
+      `SELECT ${SHARE_SELECT}
+       FROM stream_shares
+       WHERE stream_id = $1
+         AND grantee_id = $2
+         AND status IN ('pending', 'active')
+       ORDER BY invited_at DESC, id DESC
+       LIMIT 1`,
+      [streamId, opts.granteeId],
+    );
+    if (byGrantee.rows[0]) return mapShare(byGrantee.rows[0]);
+  }
+  if (opts.inviteeEmail) {
+    const byEmail = await client.query<ShareRow>(
+      `SELECT ${SHARE_SELECT}
+       FROM stream_shares
+       WHERE stream_id = $1
+         AND invitee_email = $2
+         AND status IN ('pending', 'active')
+       ORDER BY invited_at DESC, id DESC
+       LIMIT 1`,
+      [streamId, opts.inviteeEmail],
+    );
+    if (byEmail.rows[0]) return mapShare(byEmail.rows[0]);
+  }
+  return null;
+}
+
 export class PgShareRepository implements ShareRepository {
   constructor(private readonly pool: Pool) {}
 
   insert(input: InsertStreamShareInput): Promise<StreamShare | null> {
-    return withDbInfra("stream share insert failed", () =>
-      withOwner(this.pool, input.ownerId, async (client) => {
-        const stream = await client.query<{ id: string }>(`SELECT id FROM streams WHERE id = $1`, [
-          input.streamId,
-        ]);
-        if (!stream.rows[0]) return null;
+    return (async () => {
+      try {
+        return await withOwner(this.pool, input.ownerId, async (client) => {
+          const stream = await client.query<{ id: string }>(
+            `SELECT id FROM streams WHERE id = $1`,
+            [input.streamId],
+          );
+          if (!stream.rows[0]) return null;
 
-        const email = input.inviteeEmail.trim().toLowerCase();
-        const params: unknown[] = [input.streamId, email, input.granteeId ?? null];
-        let expiresSql = "DEFAULT";
-        if (input.expiresAt !== undefined) {
-          params.push(input.expiresAt);
-          expiresSql = `$${params.length}`;
-        }
+          const email = input.inviteeEmail.trim().toLowerCase();
+          const granteeId = input.granteeId ?? null;
 
-        const { rows } = await client.query<ShareRow>(
-          `INSERT INTO stream_shares (
-             owner_id, stream_id, invitee_email, grantee_id, expires_at
-           ) VALUES (
-             app.current_owner_id(), $1, $2, $3, ${expiresSql}
-           )
-           RETURNING ${SHARE_SELECT}`,
-          params,
-        );
-        return rows[0] ? mapShare(rows[0]) : null;
-      }),
-    );
+          const existing = await findLiveDuplicate(client, input.streamId, {
+            inviteeEmail: email,
+            granteeId,
+          });
+          if (existing) return existing;
+
+          const params: unknown[] = [input.streamId, email, granteeId];
+          let expiresSql = "DEFAULT";
+          if (input.expiresAt !== undefined) {
+            params.push(input.expiresAt);
+            expiresSql = `$${params.length}`;
+          }
+
+          try {
+            const { rows } = await client.query<ShareRow>(
+              `INSERT INTO stream_shares (
+                 owner_id, stream_id, invitee_email, grantee_id, expires_at
+               ) VALUES (
+                 app.current_owner_id(), $1, $2, $3, ${expiresSql}
+               )
+               RETURNING ${SHARE_SELECT}`,
+              params,
+            );
+            return rows[0] ? mapShare(rows[0]) : null;
+          } catch (err) {
+            if (isUniqueViolation(err)) {
+              const dup = await findLiveDuplicate(client, input.streamId, {
+                inviteeEmail: email,
+                granteeId,
+              });
+              if (dup) return dup;
+            }
+            if (isShareConstraintViolation(err)) {
+              throw new ShareError(
+                "invalid_request",
+                400,
+                "Share violates stream ownership or invite constraints",
+              );
+            }
+            throw err;
+          }
+        });
+      } catch (err) {
+        if (err instanceof ShareError) throw err;
+        throw InfrastructureError.wrap(err, "stream share insert failed");
+      }
+    })();
   }
 
   listByStream(ownerId: string, streamId: string): Promise<StreamShare[] | null> {
-    return withDbInfra("stream share list failed", () =>
-      withOwner(this.pool, ownerId, async (client) => {
-        const stream = await client.query<{ id: string }>(`SELECT id FROM streams WHERE id = $1`, [
-          streamId,
-        ]);
-        if (!stream.rows[0]) return null;
+    return (async () => {
+      try {
+        return await withOwner(this.pool, ownerId, async (client) => {
+          const stream = await client.query<{ id: string }>(
+            `SELECT id FROM streams WHERE id = $1`,
+            [streamId],
+          );
+          if (!stream.rows[0]) return null;
 
-        const { rows } = await client.query<ShareRow>(
-          `SELECT ${SHARE_SELECT}
-           FROM stream_shares
-           WHERE stream_id = $1
-           ORDER BY invited_at DESC, id DESC`,
-          [streamId],
-        );
-        return rows.map(mapShare);
-      }),
-    );
+          const { rows } = await client.query<ShareRow>(
+            `SELECT ${SHARE_SELECT}
+             FROM stream_shares
+             WHERE stream_id = $1
+             ORDER BY invited_at DESC, id DESC`,
+            [streamId],
+          );
+          return rows.map(mapShare);
+        });
+      } catch (err) {
+        throw InfrastructureError.wrap(err, "stream share list failed");
+      }
+    })();
   }
 
   revoke(
@@ -191,47 +289,59 @@ export class PgShareRepository implements ShareRepository {
     streamId: string,
     shareId: string,
   ): Promise<"revoked" | "already_ended" | "missing"> {
-    return withDbInfra("stream share revoke failed", () =>
-      withOwner(this.pool, ownerId, async (client) => {
-        const existing = await client.query<{ id: string; status: ShareStatus }>(
-          `SELECT id, status FROM stream_shares
-           WHERE id = $1 AND stream_id = $2`,
-          [shareId, streamId],
-        );
-        const row = existing.rows[0];
-        if (!row) return "missing";
-        if (row.status === "declined" || row.status === "revoked") return "already_ended";
+    return (async () => {
+      try {
+        return await withOwner(this.pool, ownerId, async (client) => {
+          const existing = await client.query<{ id: string; status: StoredShareStatus }>(
+            `SELECT id, status FROM stream_shares
+             WHERE id = $1 AND stream_id = $2`,
+            [shareId, streamId],
+          );
+          const row = existing.rows[0];
+          if (!row) return "missing";
+          if (row.status === "declined" || row.status === "revoked") return "already_ended";
 
-        await client.query(
-          `UPDATE stream_shares
-           SET status = 'revoked', ended_at = now(), ended_by = app.current_owner_id()
-           WHERE id = $1 AND stream_id = $2
-             AND status IN ('pending', 'active')`,
-          [shareId, streamId],
-        );
-        return "revoked";
-      }),
-    );
+          await client.query(
+            `UPDATE stream_shares
+             SET status = 'revoked', ended_at = now(), ended_by = app.current_owner_id()
+             WHERE id = $1 AND stream_id = $2
+               AND status IN ('pending', 'active')`,
+            [shareId, streamId],
+          );
+          return "revoked";
+        });
+      } catch (err) {
+        throw InfrastructureError.wrap(err, "stream share revoke failed");
+      }
+    })();
   }
 
   listIncoming(input: ListIncomingSharesInput): Promise<IncomingShare[]> {
-    return withDbInfra("share list incoming failed", async () => {
-      const { rows } = await this.pool.query<IncomingRow>(
-        `SELECT * FROM app.share_list_incoming($1)`,
-        [input.viewerId],
-      );
-      return rows.map(mapIncoming);
-    });
+    return (async () => {
+      try {
+        const { rows } = await this.pool.query<IncomingRow>(
+          `SELECT * FROM app.share_list_incoming($1)`,
+          [input.viewerId],
+        );
+        return rows.map(mapIncoming);
+      } catch (err) {
+        throw InfrastructureError.wrap(err, "share list incoming failed");
+      }
+    })();
   }
 
   listSharedStreams(viewerId: string): Promise<SharedStreamListEntry[]> {
-    return withDbInfra("shared stream list failed", async () => {
-      const { rows } = await this.pool.query<SharedStreamRow>(
-        `SELECT * FROM app.shared_stream_list($1)`,
-        [viewerId],
-      );
-      return rows.map(mapSharedStream);
-    });
+    return (async () => {
+      try {
+        const { rows } = await this.pool.query<SharedStreamRow>(
+          `SELECT * FROM app.shared_stream_list($1)`,
+          [viewerId],
+        );
+        return rows.map(mapSharedStream);
+      } catch (err) {
+        throw InfrastructureError.wrap(err, "shared stream list failed");
+      }
+    })();
   }
 
   respond(input: { viewerId: string; shareId: string; accept: boolean }): Promise<{
@@ -241,67 +351,93 @@ export class PgShareRepository implements ShareRepository {
     acceptedAt: Date | null;
     endedAt: Date | null;
   } | null> {
-    return withDbInfra("share respond failed", async () => {
-      const { rows } = await this.pool.query<{
-        share_id: string;
-        stream_id: string;
-        status: "active" | "declined";
-        accepted_at: Date | null;
-        ended_at: Date | null;
-      }>(`SELECT * FROM app.share_respond($1, $2, $3)`, [
-        input.viewerId,
-        input.shareId,
-        input.accept,
-      ]);
-      const updated = rows[0];
-      if (!updated) return null;
-      return {
-        shareId: updated.share_id,
-        streamId: updated.stream_id,
-        status: updated.status,
-        acceptedAt: updated.accepted_at,
-        endedAt: updated.ended_at,
-      };
-    });
+    return (async () => {
+      try {
+        const { rows } = await this.pool.query<{
+          share_id: string;
+          stream_id: string;
+          status: "active" | "declined";
+          accepted_at: Date | null;
+          ended_at: Date | null;
+        }>(`SELECT * FROM app.share_respond($1, $2, $3)`, [
+          input.viewerId,
+          input.shareId,
+          input.accept,
+        ]);
+        const updated = rows[0];
+        if (!updated) return null;
+        return {
+          shareId: updated.share_id,
+          streamId: updated.stream_id,
+          status: updated.status,
+          acceptedAt: updated.accepted_at,
+          endedAt: updated.ended_at,
+        };
+      } catch (err) {
+        if (isUniqueViolation(err)) return null;
+        throw InfrastructureError.wrap(err, "share respond failed");
+      }
+    })();
   }
 
   leave(input: {
     viewerId: string;
     shareId: string;
   }): Promise<{ shareId: string; streamId: string; endedAt: Date } | null> {
-    return withDbInfra("share leave failed", async () => {
-      const { rows } = await this.pool.query<{
-        share_id: string;
-        stream_id: string;
-        ended_at: Date;
-      }>(`SELECT share_id, stream_id, ended_at FROM app.share_leave($1, $2)`, [
-        input.viewerId,
-        input.shareId,
-      ]);
-      const row = rows[0];
-      if (!row) return null;
-      return { shareId: row.share_id, streamId: row.stream_id, endedAt: row.ended_at };
-    });
+    return (async () => {
+      try {
+        const { rows } = await this.pool.query<{
+          share_id: string;
+          stream_id: string;
+          ended_at: Date;
+        }>(`SELECT share_id, stream_id, ended_at FROM app.share_leave($1, $2)`, [
+          input.viewerId,
+          input.shareId,
+        ]);
+        const row = rows[0];
+        if (!row) return null;
+        return { shareId: row.share_id, streamId: row.stream_id, endedAt: row.ended_at };
+      } catch (err) {
+        throw InfrastructureError.wrap(err, "share leave failed");
+      }
+    })();
   }
 
   claimPending(input: {
     viewerId: string;
     accountEmail: string;
   }): Promise<Array<{ shareId: string; streamId: string }>> {
-    return withDbInfra("claim pending shares failed", async () => {
-      const { rows } = await this.pool.query<{ share_id: string; stream_id: string }>(
-        `SELECT share_id, stream_id FROM app.claim_pending_shares($1, $2)`,
-        [input.viewerId, input.accountEmail.trim().toLowerCase()],
-      );
-      return rows.map((r) => ({ shareId: r.share_id, streamId: r.stream_id }));
-    });
+    return (async () => {
+      try {
+        const { rows } = await this.pool.query<{ share_id: string; stream_id: string }>(
+          `SELECT share_id, stream_id FROM app.claim_pending_shares($1, $2)`,
+          [input.viewerId, input.accountEmail.trim().toLowerCase()],
+        );
+        return rows.map((r) => ({ shareId: r.share_id, streamId: r.stream_id }));
+      } catch (err) {
+        if (isUniqueViolation(err)) return [];
+        throw InfrastructureError.wrap(err, "claim pending shares failed");
+      }
+    })();
   }
 
   pageMessages(input: SharedStreamPageInput): Promise<SharedStreamPageResult> {
-    return withDbInfra("shared stream page failed", () => this.pageMessagesTx(input));
+    return (async () => {
+      try {
+        return await this.pageMessagesTx(input);
+      } catch (err) {
+        if (err instanceof ShareError) throw err;
+        throw InfrastructureError.wrap(err, "shared stream page failed");
+      }
+    })();
   }
 
   private async pageMessagesTx(input: SharedStreamPageInput): Promise<SharedStreamPageResult> {
+    const order = input.order as string;
+    if (order !== "received_at" && order !== "sequence") {
+      throw new ShareError("invalid_request", 400, "order must be received_at or sequence");
+    }
+
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");

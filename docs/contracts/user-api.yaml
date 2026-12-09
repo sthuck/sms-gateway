@@ -32,7 +32,7 @@ info:
     yet implemented. `x-planned-pat: STH-NN` marks a documented `bearerAuth`
     alternative that is not live yet (session/JWT still work). Contract
     tests skip those until the named ticket lands.
-  version: 0.9.0
+  version: 0.10.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -858,7 +858,8 @@ paths:
       x-planned: STH-70
       summary: List shares for a stream the caller owns
       description: |
-        Returns pending, active, declined, and revoked shares for the stream.
+        Returns pending, active, declined, revoked, and expired (on-read) shares
+        for the stream.
         Session or OIDC JWT only — owner PATs receive `403 forbidden`. Foreign
         or unknown stream ids return the same `404` as other stream routes.
       security:
@@ -1008,8 +1009,9 @@ paths:
       summary: List invites and shares for the authenticated grantee
       description: |
         Pending invites (including those claimed at login by matching account
-        email) and active shares visible to the caller. Session or OIDC JWT
-        only — PATs receive `403`.
+        email, and past-expiry pending rows returned as `expired`) and active
+        shares visible to the caller. Session or OIDC JWT only — PATs receive
+        `403`.
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -1758,7 +1760,10 @@ components:
 
     ShareStatus:
       type: string
-      enum: [pending, active, declined, revoked]
+      enum: [pending, active, declined, revoked, expired]
+      description: |
+        `expired` is computed on read for pending invites whose `expires_at` is
+        in the past. It is never stored in the database enum.
 
     StreamShare:
       type: object

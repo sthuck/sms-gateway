@@ -15,6 +15,7 @@ import {
   boolean,
   check,
   customType,
+  foreignKey,
   index,
   integer,
   inet,
@@ -244,6 +245,7 @@ export const streams = pgTable(
   (t) => [
     check("streams_version_positive", sql`${t.version} >= 1`),
     check("streams_last_membership_seq_nonneg", sql`${t.lastMembershipSeq} >= 0`),
+    unique("streams_id_owner_id_unique").on(t.id, t.ownerId),
     index("idx_streams_owner").on(t.ownerId),
     pgPolicy("owner_isolation", ownerIsolation),
   ],
@@ -295,9 +297,7 @@ export const streamShares = pgTable(
     ownerId: uuid("owner_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    streamId: uuid("stream_id")
-      .notNull()
-      .references(() => streams.id, { onDelete: "cascade" }),
+    streamId: uuid("stream_id").notNull(),
     inviteeEmail: text("invitee_email").notNull(),
     granteeId: uuid("grantee_id").references(() => users.id, { onDelete: "cascade" }),
     status: shareStatus("status").notNull().default("pending"),
@@ -315,9 +315,18 @@ export const streamShares = pgTable(
       "stream_shares_active_requires_grantee",
       sql`${t.status} <> 'active' OR ${t.granteeId} IS NOT NULL`,
     ),
+    check("stream_shares_grantee_not_owner", sql`${t.granteeId} IS DISTINCT FROM ${t.ownerId}`),
+    foreignKey({
+      name: "stream_shares_stream_id_owner_id_streams_id_owner_id_fk",
+      columns: [t.streamId, t.ownerId],
+      foreignColumns: [streams.id, streams.ownerId],
+    }).onDelete("cascade"),
     uniqueIndex("stream_shares_stream_invitee_pending_active_unique")
       .on(t.streamId, t.inviteeEmail)
       .where(sql`${t.status} IN ('pending', 'active')`),
+    uniqueIndex("stream_shares_stream_grantee_pending_active_unique")
+      .on(t.streamId, t.granteeId)
+      .where(sql`${t.granteeId} IS NOT NULL AND ${t.status} IN ('pending', 'active')`),
     index("idx_stream_shares_owner_stream").on(t.ownerId, t.streamId),
     index("idx_stream_shares_grantee_status")
       .on(t.granteeId, t.status)

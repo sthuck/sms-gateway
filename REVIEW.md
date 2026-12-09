@@ -349,6 +349,16 @@ Recorded from the Code Reviewer while on the STH-47 keepalive branch. Not fixed 
 | 2026-11-19 | Web | Clipboard copy of PAT secret | minor | Clipboard failure is silent. | Show a short "copy failed, select the token" message. |
 | 2026-11-19 | Backend | PAT expiry tests | minor | Missing: omitted `expires_in_days` field, bounds 1 and 366, `expires_at === now`, and a unit test of `ResolveOwnerPat` with an injected `now`. | Add them. |
 
+## 2026-12-09 — stream sharing PR #13 (STH-69) deferred
+
+| Date | Area | Location | Severity | Description | Suggestion |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-09 | Backend | Grantee SECURITY DEFINER functions (`share_list_incoming`, `shared_stream_list`, `share_respond`, `share_leave`, `claim_pending_shares`, `shared_stream_page`) | medium (M4) | Grantee functions trust `p_viewer` with no cross-check against a transaction GUC. Any app bug that passes the wrong id is honoured. | `set_config('app.viewer_id', …)` per transaction and `RAISE` unless `p_viewer` matches, or read the GUC instead of the parameter. |
+| 2026-12-09 | Backend | `claim_pending_shares` | minor | **Resolved in this follow-up:** compare `ss.invitee_email = lower(p_account_email)` so the stored lowercased column stays sargable (no `lower(ss.invitee_email)`). | — |
+| 2026-12-09 | Backend | `shared_stream_page` audit insert | minor | The `share.read` audit hard-codes `actor_type='user'` for PAT and agent reads. | Carry to STH-73 / STH-26. |
+| 2026-12-09 | Backend | `SharedStreamMessage` / share port | minor | Carries `deviceId` / `deviceMsgId` / `ownerId` for decrypt. Noted on the share port: STH-73 must strip them before HTTP. | Keep stripping in the HTTP layer when STH-73 lands. |
+| 2026-12-09 | Backend | `stream_shares.invitee_email` | minor | No DB-level lowercase `CHECK` on `invitee_email`. Repository normalises; uniqueness/claim assume lowercased writers. | `CHECK (invitee_email = lower(invitee_email))`. |
+
 ## 2026-12-09 — stream sharing contract PR #8 (STH-68) deferred
 
 | Date | Area | Location | Severity | Description | Suggestion |
