@@ -1068,8 +1068,8 @@ export class MemoryShareRepository implements ShareRepository {
     maybeFault(this.fault, "memory share insert failed");
     if (!this.streamMeta.has(input.streamId)) return null;
     const email = input.inviteeEmail.trim().toLowerCase();
-    const granteeId = input.granteeId ?? null;
-    if (granteeId != null && granteeId === input.ownerId) {
+    const requestedGrantee = input.granteeId ?? null;
+    if (requestedGrantee != null && requestedGrantee === input.ownerId) {
       throw new ShareError(
         "invalid_request",
         400,
@@ -1081,29 +1081,22 @@ export class MemoryShareRepository implements ShareRepository {
       if (share.streamId !== input.streamId) continue;
       if (share.status !== "pending") continue;
       if (share.expiresAt.getTime() >= now) continue;
-      if (share.inviteeEmail === email || (granteeId != null && share.granteeId === granteeId)) {
+      if (
+        share.inviteeEmail === email ||
+        (requestedGrantee != null && share.granteeId === requestedGrantee)
+      ) {
         share.status = "revoked";
         share.endedAt = new Date();
         share.endedBy = input.ownerId;
       }
     }
-    const existing = [...this.shares.values()].some((s) => {
-      if (s.streamId !== input.streamId) return false;
-      if (s.status === "active") {
-        return (granteeId != null && s.granteeId === granteeId) || s.inviteeEmail === email;
-      }
-      if (s.status === "pending" && s.expiresAt.getTime() > now) {
-        return (granteeId != null && s.granteeId === granteeId) || s.inviteeEmail === email;
-      }
-      return false;
-    });
-    if (existing) return { outcome: "existing" };
 
-    const liveForStream = [...this.shares.values()].filter((s) => {
-      if (s.streamId !== input.streamId) return false;
-      if (s.status === "active") return true;
-      return s.status === "pending" && s.expiresAt.getTime() > now;
-    }).length;
+    const isLive = (s: StreamShare) =>
+      s.status === "active" || (s.status === "pending" && s.expiresAt.getTime() > now);
+
+    const liveForStream = [...this.shares.values()].filter(
+      (s) => s.streamId === input.streamId && isLive(s),
+    ).length;
     if (liveForStream >= MAX_SHARES_PER_STREAM) {
       return { outcome: "limit_exceeded", limit: "per_stream" };
     }
@@ -1115,6 +1108,21 @@ export class MemoryShareRepository implements ShareRepository {
       return { outcome: "limit_exceeded", limit: "pending_owner" };
     }
 
+    const emailExists = [...this.shares.values()].some(
+      (s) => s.streamId === input.streamId && isLive(s) && s.inviteeEmail === email,
+    );
+    if (emailExists) return { outcome: "existing" };
+
+    let bindGrantee = requestedGrantee;
+    if (
+      bindGrantee != null &&
+      [...this.shares.values()].some(
+        (s) => s.streamId === input.streamId && isLive(s) && s.granteeId === bindGrantee,
+      )
+    ) {
+      bindGrantee = null;
+    }
+
     this.n += 1;
     const createdAt = new Date();
     const share: StreamShare = {
@@ -1122,7 +1130,7 @@ export class MemoryShareRepository implements ShareRepository {
       ownerId: input.ownerId,
       streamId: input.streamId,
       inviteeEmail: email,
-      granteeId,
+      granteeId: bindGrantee,
       status: "pending",
       invitedAt: createdAt,
       expiresAt: input.expiresAt ?? new Date(createdAt.getTime() + 14 * 24 * 60 * 60 * 1000),

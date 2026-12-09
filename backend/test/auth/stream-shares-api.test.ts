@@ -198,7 +198,7 @@ describe.skipIf(!migratorOk)("stream shares owner API (STH-70)", () => {
     await admin?.end().catch(() => undefined);
   });
 
-  it("uniform 201 for unknown, known, duplicate email, and grantee-match after email change", async () => {
+  it("uniform 201; GET list growth is identical for unknown and grantee-alias emails (STH-85)", async () => {
     const headers = await sessionHeaders();
     const fresh = await app.inject({
       method: "POST",
@@ -240,7 +240,7 @@ describe.skipIf(!migratorOk)("stream shares owner API (STH-70)", () => {
     expect(dup.json() as InviteBody).not.toHaveProperty("id");
     expect(JSON.stringify(dup.json())).not.toMatch(/"id"\s*:/);
 
-    // Accept the bob invite, change bob's email, invite the new address → existing via grantee.
+    // Accept bob, change email — alias invite must add a list row like an unknown email.
     const listed = await app.inject({
       method: "GET",
       url: `/v1/streams/${streamId}/shares`,
@@ -263,29 +263,59 @@ describe.skipIf(!migratorOk)("stream shares owner API (STH-70)", () => {
       bobId,
     ]);
 
-    const beforeGranteeDup = await app.inject({
+    const beforeUnknown = await app.inject({
       method: "GET",
       url: `/v1/streams/${streamId}/shares`,
       headers,
     });
-    const granteeDup = await app.inject({
+    const beforeUnknownCount = (beforeUnknown.json() as { shares: unknown[] }).shares.length;
+    const unknownProbe = await app.inject({
+      method: "POST",
+      url: `/v1/streams/${streamId}/shares`,
+      headers,
+      payload: { email: "totally-unknown-probe@example.com" },
+    });
+    expect(unknownProbe.statusCode).toBe(201);
+    const afterUnknown = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/shares`,
+      headers,
+    });
+    expect((afterUnknown.json() as { shares: unknown[] }).shares.length).toBe(
+      beforeUnknownCount + 1,
+    );
+
+    const beforeAlias = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/shares`,
+      headers,
+    });
+    const beforeAliasCount = (beforeAlias.json() as { shares: unknown[] }).shares.length;
+    const aliasInvite = await app.inject({
       method: "POST",
       url: `/v1/streams/${streamId}/shares`,
       headers,
       payload: { email: "Bob-Renamed@Example.com" },
     });
-    expect(granteeDup.statusCode).toBe(201);
-    expect(normalizeInviteBody(granteeDup.json() as InviteBody)).toEqual({
+    expect(aliasInvite.statusCode).toBe(201);
+    expect(normalizeInviteBody(aliasInvite.json() as InviteBody)).toEqual({
       ...normalizeInviteBody(freshBody),
       invitee_email: "bob-renamed@example.com",
     });
-    const afterGranteeDup = await app.inject({
+    const afterAlias = await app.inject({
       method: "GET",
       url: `/v1/streams/${streamId}/shares`,
       headers,
     });
-    // Duplicate via grantee must not add a list row (GET is not an account oracle).
-    expect(afterGranteeDup.body).toBe(beforeGranteeDup.body);
+    const afterAliasShares = (
+      afterAlias.json() as { shares: Array<{ invitee_email: string; status: string }> }
+    ).shares;
+    expect(afterAliasShares.length).toBe(beforeAliasCount + 1);
+    expect(
+      afterAliasShares.some(
+        (s) => s.invitee_email === "bob-renamed@example.com" && s.status === "pending",
+      ),
+    ).toBe(true);
   });
 
   it("foreign stream → 404; PAT → 403; CSRF required on writes", async () => {
@@ -328,17 +358,44 @@ describe.skipIf(!migratorOk)("stream shares owner API (STH-70)", () => {
     expect((noCsrf.json() as { code: string }).code).toBe("csrf_rejected");
   });
 
-  it("enforces per-stream share cap with 429", async () => {
+  it("enforces per-stream share cap with 429 for unknown and grantee-alias alike (STH-85)", async () => {
+    const headers = await sessionHeaders();
     const capStream = (
       await app.inject({
         method: "POST",
         url: "/v1/streams",
-        headers: await sessionHeaders(),
+        headers,
         payload: { name: "Cap stream", mode: "rules", rules_json: [] },
       })
     ).json() as { id: string };
-    const headers = await sessionHeaders();
-    for (let i = 0; i < 10; i += 1) {
+
+    // First invite goes to bob and is accepted so a grantee-alias probe is possible at the cap.
+    const bobCap = await app.inject({
+      method: "POST",
+      url: `/v1/streams/${capStream.id}/shares`,
+      headers,
+      payload: { email: "bob-renamed@example.com" },
+    });
+    expect(bobCap.statusCode).toBe(201);
+    const listed = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${capStream.id}/shares`,
+      headers,
+    });
+    const bobRow = (
+      listed.json() as { shares: Array<{ id: string; invitee_email: string }> }
+    ).shares.find((s) => s.invitee_email === "bob-renamed@example.com");
+    expect(bobRow).toBeDefined();
+    await withOwner(appPool, aliceId, async (client) => {
+      await client.query(
+        `UPDATE stream_shares
+         SET status = 'active', accepted_at = now(), grantee_id = $2
+         WHERE id = $1`,
+        [bobRow!.id, bobId],
+      );
+    });
+
+    for (let i = 1; i < 10; i += 1) {
       const res = await app.inject({
         method: "POST",
         url: `/v1/streams/${capStream.id}/shares`,
@@ -347,18 +404,177 @@ describe.skipIf(!migratorOk)("stream shares owner API (STH-70)", () => {
       });
       expect(res.statusCode, `invite ${i}`).toBe(201);
     }
-    const overflow = await app.inject({
+
+    const overflowUnknown = await app.inject({
       method: "POST",
       url: `/v1/streams/${capStream.id}/shares`,
       headers,
       payload: { email: "cap-overflow@example.com" },
     });
-    expectAuthProblem(userApi, "/v1/streams/{id}/shares", "post", overflow, 429);
-    expect((overflow.json() as { code: string }).code).toBe("rate_limited");
+    expectAuthProblem(userApi, "/v1/streams/{id}/shares", "post", overflowUnknown, 429);
+    expect((overflowUnknown.json() as { code: string }).code).toBe("rate_limited");
+
+    const overflowAlias = await app.inject({
+      method: "POST",
+      url: `/v1/streams/${capStream.id}/shares`,
+      headers,
+      payload: { email: "bob-alias-at-cap@example.com" },
+    });
+    // Same status as unknown — caps run before any account/dedupe branch.
+    expect(overflowAlias.statusCode).toBe(overflowUnknown.statusCode);
+    expect((overflowAlias.json() as { code: string }).code).toBe("rate_limited");
+
+    // Seed bob's current email as an alias of the active grantee.
+    await admin.query(`UPDATE users SET email = $1 WHERE id = $2`, [
+      "bob-alias-at-cap@example.com",
+      bobId,
+    ]);
+    const overflowAliasKnown = await app.inject({
+      method: "POST",
+      url: `/v1/streams/${capStream.id}/shares`,
+      headers,
+      payload: { email: "bob-alias-at-cap@example.com" },
+    });
+    expect(overflowAliasKnown.statusCode).toBe(overflowUnknown.statusCode);
+    expect((overflowAliasKnown.json() as { code: string }).code).toBe("rate_limited");
+  });
+
+  it("enforces 25 pending-per-owner and 20 invites/hour with 429", async () => {
+    const headers = await sessionHeaders();
+    await admin.query(`DELETE FROM app.rate_limit_buckets WHERE bucket_key = $1`, [
+      `share_invite:${aliceId}`,
+    ]);
+
+    // Seed 25 pending via SQL so the hourly limiter does not mask the pending cap.
+    const streamIds: string[] = [];
+    for (let s = 0; s < 3; s += 1) {
+      const created = (
+        await admin.query<{ id: string }>(
+          `INSERT INTO streams (owner_id, name, mode) VALUES ($1, $2, 'rules') RETURNING id`,
+          [aliceId, `Pending cap ${s}`],
+        )
+      ).rows[0]!.id;
+      streamIds.push(created);
+    }
+    let pendingCreated = 0;
+    for (const sid of streamIds) {
+      for (let i = 0; i < 10 && pendingCreated < 25; i += 1) {
+        await admin.query(
+          `INSERT INTO stream_shares (owner_id, stream_id, invitee_email, status, expires_at)
+           VALUES ($1, $2, $3, 'pending', now() + interval '7 days')`,
+          [aliceId, sid, `pending-seed-${pendingCreated}@example.com`],
+        );
+        pendingCreated += 1;
+      }
+    }
+    expect(pendingCreated).toBe(25);
+
+    // streamIds[2] has only 5 pending (<10 stream cap) so the owner pending cap fires.
+    const pendingOverflow = await app.inject({
+      method: "POST",
+      url: `/v1/streams/${streamIds[2]}/shares`,
+      headers,
+      payload: { email: "pending-overflow@example.com" },
+    });
+    expectAuthProblem(userApi, "/v1/streams/{id}/shares", "post", pendingOverflow, 429);
+    expect((pendingOverflow.json() as { detail?: string }).detail).toMatch(/pending/i);
+
+    // Hourly: clear pending so caps do not mask the rate limiter, reset bucket, burn 20.
+    await admin.query(
+      `UPDATE stream_shares
+       SET status = 'revoked', ended_at = now()
+       WHERE owner_id = $1 AND status = 'pending'`,
+      [aliceId],
+    );
+    await admin.query(`DELETE FROM app.rate_limit_buckets WHERE bucket_key = $1`, [
+      `share_invite:${aliceId}`,
+    ]);
+
+    // Two fill streams (10 each) plus an empty probe stream so only the hourly
+    // limiter fires on the overflow invite.
+    const hourlyStreams: string[] = [];
+    for (let s = 0; s < 3; s += 1) {
+      hourlyStreams.push(
+        (
+          await admin.query<{ id: string }>(
+            `INSERT INTO streams (owner_id, name, mode) VALUES ($1, $2, 'rules')
+             RETURNING id`,
+            [aliceId, `Hourly cap ${s}`],
+          )
+        ).rows[0]!.id,
+      );
+    }
+
+    for (let i = 0; i < 20; i += 1) {
+      const sid = hourlyStreams[Math.floor(i / 10)]!;
+      const res = await app.inject({
+        method: "POST",
+        url: `/v1/streams/${sid}/shares`,
+        headers,
+        payload: { email: `hourly-${i}@example.com` },
+      });
+      expect(res.statusCode, `hourly ${i}`).toBe(201);
+    }
+    const hourlyOverflow = await app.inject({
+      method: "POST",
+      url: `/v1/streams/${hourlyStreams[2]}/shares`,
+      headers,
+      payload: { email: "hourly-overflow@example.com" },
+    });
+    expectAuthProblem(userApi, "/v1/streams/{id}/shares", "post", hourlyOverflow, 429);
+    expect((hourlyOverflow.json() as { detail?: string }).detail).toMatch(/invite rate/i);
+  });
+
+  it("DELETE with another owner's share id is 404 and leaves their share untouched", async () => {
+    const headers = await sessionHeaders();
+    const bobStream = (
+      await admin.query<{ id: string }>(
+        `INSERT INTO streams (owner_id, name, mode) VALUES ($1, 'Bob private', 'rules')
+         RETURNING id`,
+        [bobId],
+      )
+    ).rows[0]!.id;
+    const bobShare = (
+      await admin.query<{ id: string }>(
+        `INSERT INTO stream_shares (owner_id, stream_id, invitee_email, grantee_id, status)
+         VALUES ($1, $2, 'kid@example.com', NULL, 'pending')
+         RETURNING id`,
+        [bobId, bobStream],
+      )
+    ).rows[0]!.id;
+
+    const delForeignStream = await app.inject({
+      method: "DELETE",
+      url: `/v1/streams/${bobStream}/shares/${bobShare}`,
+      headers,
+    });
+    expect(delForeignStream.statusCode).toBe(404);
+
+    const delWrongStream = await app.inject({
+      method: "DELETE",
+      url: `/v1/streams/${streamId}/shares/${bobShare}`,
+      headers,
+    });
+    expect(delWrongStream.statusCode).toBe(404);
+
+    const { rows } = await admin.query<{ status: string }>(
+      `SELECT status FROM stream_shares WHERE id = $1`,
+      [bobShare],
+    );
+    expect(rows[0]?.status).toBe("pending");
   });
 
   it("revokes idempotently, audits invite/revoke, and blocks shared_stream_page", async () => {
     const headers = await sessionHeaders();
+    await admin.query(`DELETE FROM app.rate_limit_buckets WHERE bucket_key = $1`, [
+      `share_invite:${aliceId}`,
+    ]);
+    await admin.query(
+      `UPDATE stream_shares
+       SET status = 'revoked', ended_at = now()
+       WHERE owner_id = $1 AND status = 'pending'`,
+      [aliceId],
+    );
     const grantee2 = (
       await admin.query<{ id: string }>(
         `INSERT INTO users (email) VALUES ('carol-shares@example.com') RETURNING id`,

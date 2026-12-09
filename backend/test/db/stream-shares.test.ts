@@ -581,7 +581,7 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
     expect(retired[0]?.status).toBe("revoked");
   });
 
-  it("STH-83/84: two emails for one grantee → one live share; duplicate invite hides the row", async () => {
+  it("STH-85: grantee-alias invite inserts unbound; claim skips it with no 5xx", async () => {
     await admin.query(
       `UPDATE stream_shares
        SET status = 'revoked', ended_at = now()
@@ -611,38 +611,28 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
 
     await admin.query(`UPDATE users SET email = $1 WHERE id = $2`, [e2, granteeId]);
 
-    // STH-84: duplicate by grantee → existing, no row data (not the active/E1 row).
+    // Alias email → created unbound pending (not "existing"); list would grow.
     const secondInvite = await shares.insert({
       ownerId,
       streamId,
       inviteeEmail: e2,
       granteeId,
     });
-    expect(secondInvite).toEqual({ outcome: "existing" });
-    expect(secondInvite).not.toHaveProperty("share");
+    expect(secondInvite?.outcome).toBe("created");
+    if (secondInvite?.outcome !== "created") throw new Error("expected created");
+    expect(secondInvite.share.inviteeEmail).toBe(e2);
+    expect(secondInvite.share.granteeId).toBeNull();
 
-    const unbound = (
-      await admin.query<{ id: string }>(
-        `INSERT INTO stream_shares (
-           owner_id, stream_id, invitee_email, grantee_id, status, expires_at
-         ) VALUES ($1, $2, $3, NULL, 'pending', now() + interval '7 days')
-         RETURNING id`,
-        [ownerId, streamId, e2],
-      )
-    ).rows[0]!.id;
-
-    // claim_pending_shares leaves the conflicting invite unclaimed (no 5xx).
+    // claim_pending_shares skips the unbound invite while a live share exists (no 5xx).
     const claimed = await shares.claimPending({ viewerId: granteeId, accountEmail: e2 });
-    expect(claimed.map((c) => c.shareId)).not.toContain(unbound);
+    expect(claimed.map((c) => c.shareId)).not.toContain(secondInvite.share.id);
     const { rows: unboundRows } = await admin.query<{ grantee_id: string | null }>(
       `SELECT grantee_id FROM stream_shares WHERE id = $1`,
-      [unbound],
+      [secondInvite.share.id],
     );
     expect(unboundRows[0]?.grantee_id).toBeNull();
 
     // share_respond(accept) refuses a second live share for the same grantee/stream.
-    // Drop the partial unique briefly so we can seed the conflicting pending row that
-    // the pre-fix world allowed; the function must still return null instead of 5xx.
     await admin.query(`DROP INDEX stream_shares_stream_grantee_pending_active_unique`);
     let conflictingPending: string | undefined;
     try {
@@ -693,18 +683,9 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
     expect(page.messages).toBeNull();
   });
 
-  it("STH-84: duplicate invite returns existing without row data (HTTP proves uniform 201)", async () => {
+  it("STH-84/85: same-email duplicate returns existing; alias email creates unbound", async () => {
     await clearLiveShares(streamId, granteeId);
-    const unknownEmail = "brand-new-unknown@example.com";
     const knownEmail = "known-dup@example.com";
-
-    const fresh = await shares.insert({
-      ownerId,
-      streamId,
-      inviteeEmail: unknownEmail,
-    });
-    expect(fresh?.outcome).toBe("created");
-    if (fresh?.outcome !== "created") throw new Error("expected created");
 
     const firstKnown = await shares.insert({
       ownerId,
@@ -720,18 +701,26 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
       accept: true,
     });
 
-    const dup = await shares.insert({
+    const sameEmail = await shares.insert({
+      ownerId,
+      streamId,
+      inviteeEmail: "Known-Dup@Example.com",
+      granteeId,
+    });
+    expect(sameEmail).toEqual({ outcome: "existing" });
+    expect(sameEmail).not.toHaveProperty("share");
+    expect(JSON.stringify(sameEmail)).not.toContain(firstKnown.share.id);
+
+    const alias = await shares.insert({
       ownerId,
       streamId,
       inviteeEmail: "Other.Address@Example.com",
       granteeId,
     });
-    // Port contract only: no stored row leaks. Byte-identical 201 is covered by
-    // backend/test/auth/stream-shares-api.test.ts (uniform invite bodies).
-    expect(dup).toEqual({ outcome: "existing" });
-    expect(dup).not.toHaveProperty("share");
-    expect(JSON.stringify(dup)).not.toContain(firstKnown.share.id);
-    expect(JSON.stringify(dup)).not.toContain(knownEmail);
+    expect(alias?.outcome).toBe("created");
+    if (alias?.outcome !== "created") throw new Error("expected created");
+    expect(alias.share.granteeId).toBeNull();
+    expect(alias.share.inviteeEmail).toBe("other.address@example.com");
   });
 
   it("concurrent-style unique conflict on insert returns existing, never 5xx", async () => {
