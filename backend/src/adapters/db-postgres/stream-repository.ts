@@ -218,7 +218,8 @@ export class PgStreamRepository implements StreamRepository {
         const params: unknown[] = [input.streamId, input.limit];
         let cursorClause = "";
         if (input.cursor) {
-          // Compare the raw column to epoch+µs so idx on received_at can be used.
+          // Raw column vs epoch+µs (no expression on m.received_at). No stream
+          // membership index currently matches this order; see REVIEW.md.
           params.push(input.cursor.t, input.cursor.id);
           cursorClause = `AND (m.received_at, m.id) < ('epoch'::timestamptz + $3::bigint * interval '1 microsecond', $4::uuid)`;
         }
