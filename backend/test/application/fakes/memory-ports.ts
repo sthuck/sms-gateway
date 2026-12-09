@@ -50,6 +50,19 @@ import type {
   UpdateStreamPatch,
 } from "../../../src/ports/outbound/stream-repository.js";
 import type {
+  InsertStreamShareInput,
+  ListIncomingSharesInput,
+  ShareRepository,
+  SharedStreamPageInput,
+  SharedStreamPageResult,
+} from "../../../src/ports/outbound/share-repository.js";
+import type {
+  IncomingShare,
+  SharedStreamListEntry,
+  SharedStreamMessage,
+  StreamShare,
+} from "../../../src/domain/share/types.js";
+import type {
   InsertUserKeyInput,
   UserKeyRecord,
   UserKeyRepository,
@@ -1012,5 +1025,230 @@ export class MemoryStreamRepository implements StreamRepository {
       receivedAtUs: row.receivedAtUs ?? row.receivedAt.getTime() * 1000,
     });
     this.memberships.set(streamId, list);
+  }
+}
+
+export class MemoryShareRepository implements ShareRepository {
+  fault: FaultSwitch = { throwInfra: false };
+  readonly shares = new Map<string, StreamShare>();
+  /** streamId → owner display metadata for incoming/shared list. */
+  readonly streamMeta = new Map<
+    string,
+    { name: string; ownerDisplayName: string | null; ownerEmail: string }
+  >();
+  /** streamId → shared message rows (ciphertext already owner-scoped). */
+  readonly messages = new Map<string, SharedStreamMessage[]>();
+  readonly auditReads: Array<{
+    ownerId: string;
+    viewerId: string;
+    streamId: string;
+    messageCount: number;
+  }> = [];
+  private n = 0;
+
+  seedStreamMeta(
+    streamId: string,
+    meta: { name: string; ownerDisplayName: string | null; ownerEmail: string },
+  ): void {
+    this.streamMeta.set(streamId, meta);
+  }
+
+  seedMessages(streamId: string, rows: SharedStreamMessage[]): void {
+    this.messages.set(streamId, [...rows]);
+  }
+
+  async insert(input: InsertStreamShareInput): Promise<StreamShare | null> {
+    maybeFault(this.fault, "memory share insert failed");
+    if (!this.streamMeta.has(input.streamId)) return null;
+    this.n += 1;
+    const now = new Date();
+    const share: StreamShare = {
+      id: `10000000-0000-4000-8000-${String(this.n).padStart(12, "0")}`,
+      ownerId: input.ownerId,
+      streamId: input.streamId,
+      inviteeEmail: input.inviteeEmail.trim().toLowerCase(),
+      granteeId: input.granteeId ?? null,
+      status: "pending",
+      invitedAt: now,
+      expiresAt: input.expiresAt ?? new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000),
+      acceptedAt: null,
+      endedAt: null,
+      endedBy: null,
+      lastReadAt: null,
+    };
+    this.shares.set(share.id, share);
+    return share;
+  }
+
+  async listByStream(ownerId: string, streamId: string): Promise<StreamShare[] | null> {
+    maybeFault(this.fault, "memory share list failed");
+    if (!this.streamMeta.has(streamId)) return null;
+    return [...this.shares.values()]
+      .filter((s) => s.ownerId === ownerId && s.streamId === streamId)
+      .sort((a, b) => b.invitedAt.getTime() - a.invitedAt.getTime());
+  }
+
+  async revoke(
+    ownerId: string,
+    streamId: string,
+    shareId: string,
+  ): Promise<"revoked" | "already_ended" | "missing"> {
+    maybeFault(this.fault, "memory share revoke failed");
+    const share = this.shares.get(shareId);
+    if (!share || share.ownerId !== ownerId || share.streamId !== streamId) return "missing";
+    if (share.status === "declined" || share.status === "revoked") return "already_ended";
+    share.status = "revoked";
+    share.endedAt = new Date();
+    share.endedBy = ownerId;
+    return "revoked";
+  }
+
+  async listIncoming(input: ListIncomingSharesInput): Promise<IncomingShare[]> {
+    maybeFault(this.fault, "memory share list incoming failed");
+    const now = Date.now();
+    return [...this.shares.values()]
+      .filter((s) => {
+        if (s.granteeId !== input.viewerId) return false;
+        if (s.status === "active") return true;
+        return s.status === "pending" && s.expiresAt.getTime() > now;
+      })
+      .map((s) => this.toIncoming(s))
+      .sort((a, b) => b.invitedAt.getTime() - a.invitedAt.getTime());
+  }
+
+  async listSharedStreams(viewerId: string): Promise<SharedStreamListEntry[]> {
+    maybeFault(this.fault, "memory shared stream list failed");
+    return [...this.shares.values()]
+      .filter((s) => s.granteeId === viewerId && s.status === "active")
+      .map((s) => {
+        const meta = this.streamMeta.get(s.streamId);
+        return {
+          streamId: s.streamId,
+          streamName: meta?.name ?? "",
+          ownerDisplayName: meta?.ownerDisplayName ?? null,
+          ownerEmail: meta?.ownerEmail ?? "",
+          shareId: s.id,
+          acceptedAt: s.acceptedAt,
+        };
+      });
+  }
+
+  async respond(input: { viewerId: string; shareId: string; accept: boolean }): Promise<{
+    shareId: string;
+    streamId: string;
+    status: "active" | "declined";
+    acceptedAt: Date | null;
+    endedAt: Date | null;
+  } | null> {
+    maybeFault(this.fault, "memory share respond failed");
+    const share = this.shares.get(input.shareId);
+    if (!share) return null;
+    if (share.granteeId !== input.viewerId) return null;
+    if (share.status !== "pending") return null;
+    if (share.expiresAt.getTime() <= Date.now()) return null;
+    if (input.accept) {
+      share.status = "active";
+      share.acceptedAt = new Date();
+      share.endedAt = null;
+      share.endedBy = null;
+    } else {
+      share.status = "declined";
+      share.endedAt = new Date();
+      share.endedBy = input.viewerId;
+    }
+    return {
+      shareId: share.id,
+      streamId: share.streamId,
+      status: share.status,
+      acceptedAt: share.acceptedAt,
+      endedAt: share.endedAt,
+    };
+  }
+
+  async leave(input: {
+    viewerId: string;
+    shareId: string;
+  }): Promise<{ shareId: string; streamId: string; endedAt: Date } | null> {
+    maybeFault(this.fault, "memory share leave failed");
+    const share = this.shares.get(input.shareId);
+    if (!share) return null;
+    if (share.granteeId !== input.viewerId) return null;
+    if (share.status !== "active") return null;
+    share.status = "revoked";
+    share.endedAt = new Date();
+    share.endedBy = input.viewerId;
+    return { shareId: share.id, streamId: share.streamId, endedAt: share.endedAt };
+  }
+
+  async claimPending(input: {
+    viewerId: string;
+    accountEmail: string;
+  }): Promise<Array<{ shareId: string; streamId: string }>> {
+    maybeFault(this.fault, "memory claim pending shares failed");
+    const email = input.accountEmail.trim().toLowerCase();
+    const now = Date.now();
+    const claimed: Array<{ shareId: string; streamId: string }> = [];
+    for (const share of this.shares.values()) {
+      if (share.status !== "pending") continue;
+      if (share.granteeId != null) continue;
+      if (share.expiresAt.getTime() <= now) continue;
+      if (share.inviteeEmail !== email) continue;
+      share.granteeId = input.viewerId;
+      claimed.push({ shareId: share.id, streamId: share.streamId });
+    }
+    return claimed;
+  }
+
+  async pageMessages(input: SharedStreamPageInput): Promise<SharedStreamPageResult> {
+    maybeFault(this.fault, "memory shared stream page failed");
+    const share = [...this.shares.values()].find(
+      (s) =>
+        s.streamId === input.streamId && s.granteeId === input.viewerId && s.status === "active",
+    );
+    if (!share) return { messages: null };
+
+    let rows = [...(this.messages.get(input.streamId) ?? [])];
+    if (input.order === "sequence") {
+      rows.sort((a, b) => a.membershipSeq - b.membershipSeq);
+      const after = input.afterSeq ?? 0;
+      rows = rows.filter((r) => r.membershipSeq > after);
+    } else {
+      rows.sort((a, b) => {
+        const t = b.receivedAtUs - a.receivedAtUs;
+        if (t !== 0) return t;
+        return b.id < a.id ? -1 : b.id > a.id ? 1 : 0;
+      });
+      if (input.cursor) {
+        rows = rows.filter((r) => {
+          if (r.receivedAtUs < input.cursor!.t) return true;
+          if (r.receivedAtUs > input.cursor!.t) return false;
+          return r.id < input.cursor!.id;
+        });
+      }
+    }
+    const page = rows.slice(0, input.limit);
+    share.lastReadAt = new Date();
+    this.auditReads.push({
+      ownerId: share.ownerId,
+      viewerId: input.viewerId,
+      streamId: input.streamId,
+      messageCount: page.length,
+    });
+    return { messages: page };
+  }
+
+  private toIncoming(share: StreamShare): IncomingShare {
+    const meta = this.streamMeta.get(share.streamId);
+    return {
+      shareId: share.id,
+      streamId: share.streamId,
+      streamName: meta?.name ?? "",
+      status: share.status,
+      invitedAt: share.invitedAt,
+      expiresAt: share.expiresAt,
+      acceptedAt: share.acceptedAt,
+      ownerDisplayName: meta?.ownerDisplayName ?? null,
+      ownerEmail: meta?.ownerEmail ?? "",
+    };
   }
 }

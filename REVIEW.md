@@ -322,6 +322,24 @@ Recorded from the Code Reviewer while on the STH-47 keepalive branch. Not fixed 
 | 2026-12-09 | Backend | `pat-route-matrix.test.ts` ~260-267 | minor | The ticket check covers only secured ops, and ~263 requires at least one marker, so the suite fails once every marker is removed. | Allow zero markers, or assert against a known remaining planned set. |
 | 2026-12-09 | Backend | `x-planned` / `x-planned-pat` markers | minor | A marker can keep naming a ticket that is already Done after its route ships. | When landing the ticket, remove or update the marker in the same PR; optionally assert marker tickets are still open. |
 
+## 2026-12-09 — STH-80 resume cursor PR #10 deferred
+
+| Date | Area | Location | Severity | Description | Suggestion |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-09 | Backend | `db-postgres/index.ts:12` | medium | M1: nothing forces future writers (STH-24, bulk inserts) through the membership_seq allocator. | BEFORE INSERT trigger checking `membership_seq <= streams.last_membership_seq` (noted on STH-24). |
+| 2026-12-09 | Backend | `stream-repository.ts:368-382`, `user-api.yaml:738-744` and `1728-1733` | medium | M2: removals are invisible in sequence mode and re-adds reappear. | Document append-only semantics; consumers upsert by message id. |
+| 2026-12-09 | Backend | `stream-repository.ts:341-361` | medium | M3: the stream lock is held across N single-row INSERTs. | Use one multi-row insert; a duplicate fails the whole batch (no ON CONFLICT); document a sorted-by-id lock order for multi-stream transactions. |
+| 2026-12-09 | Backend | `0004_melodic_salo.sql:16-36` | medium | M4: the backfill runs under ACCESS EXCLUSIVE, isn't tested with existing rows, and relies on the migrator bypassing RLS (`SET NOT NULL`). | Add a backfill test with existing membership rows; consider a less exclusive lock strategy. |
+| 2026-12-09 | Backend | `0004_melodic_salo.sql:38-39` and `schema.ts:276-278` | medium | M5: the explicit index duplicates the UNIQUE constraint's btree. | Drop the redundant index or keep one documented intentionally. |
+| 2026-12-09 | Docs | `shared_stream_page` / design + `schema.md` | medium | M6 (resolved in STH-69): design/`schema.md` omitted `membership_seq` and the `order` argument on `shared_stream_page`. | Fixed here: function takes `order` + browse/resume cursor args and returns `membership_seq`. |
+| 2026-12-09 | Backend | `streams-api.test.ts:1054-1173` | minor | Hand-writes the allocator SQL instead of going through the repository helper. | Call `allocateMembershipSeqs` / `addMemberships` in the test. |
+| 2026-12-09 | Backend | `streams-api.test.ts:1122` | minor | Uses a 50ms sleep without asserting B blocked. | Assert lock wait / serialization instead of sleeping. |
+| 2026-12-09 | Backend | stream messages `order=sequence` | minor | No cross-owner 404 test for `order=sequence`. | Add a foreign-stream 404 case for resume mode. |
+| 2026-12-09 | Backend | `memory-ports.ts:970-982` | minor | The memory fake's `addMemberships` doesn't store membership rows. | Persist rows so `listMessages` sees them (same as Postgres). |
+| 2026-12-09 | Backend | shared stream pages | minor | Seq gaps on shared pages reveal the owner's membership churn. | Document as accepted, or densify/hide gaps for grantees. |
+| 2026-12-09 | Backend | resume cursor | minor | A resume cursor isn't bound to a stream. | Bind stream id into the opaque cursor (or reject cross-stream reuse). |
+| 2026-12-09 | Backend | request logging | minor | `order` is redacted in logged URLs. | Allowlist `order` in redaction rules so ops can see browse vs resume. |
+
 ## 2026-11-19 — PAT expiry / tokens UI (PR #43)
 
 | Date | Area | Location | Severity | Description | Suggestion |

@@ -41,6 +41,15 @@ export type {
   UpdateStreamPatch,
 } from "./stream-repository.js";
 export type {
+  InsertStreamShareInput,
+  ListIncomingSharesInput,
+  ShareRepository,
+  SharedStreamPageBrowseInput,
+  SharedStreamPageInput,
+  SharedStreamPageResult,
+  SharedStreamPageResumeInput,
+} from "./share-repository.js";
+export type {
   CompileSafeRegex,
   RegexMatcher,
   SafeRegexCompileResult,

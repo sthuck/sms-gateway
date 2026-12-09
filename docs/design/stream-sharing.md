@@ -95,10 +95,11 @@ notifications to the grantee, and sending invite emails.
 
 ## 5. Data model and migrations
 
-One additive Drizzle migration (`0004_stream_shares`), generated with
-`drizzle-kit generate` plus hand-reviewed custom SQL like the baseline. No
-down migration (consistent with the project); the change is additive, so
-rolling the app back leaves an unused table.
+One additive Drizzle migration (`0005_stream_shares`; `0004` was taken by
+STH-80 `0004_melodic_salo`), generated with `drizzle-kit generate` plus
+hand-reviewed custom SQL like the baseline. No down migration (consistent
+with the project); the change is additive, so rolling the app back leaves
+an unused table.
 
 ```
 stream_shares
@@ -141,13 +142,15 @@ There are no `include_history`, `visible_from` or masking columns.
     (viewer matches, status `pending` and not expired, or `active`).
   * `app.claim_pending_shares(viewer, account_email)` — binds pending invites
     by email at login.
-  * `app.shared_stream_page(viewer, stream_id, limit, cursor, ip)` — the only
+  * `app.shared_stream_page(viewer, stream_id, limit, order, cursor_t, cursor_id, after_seq, ip)` — the only
     cross-tenant read of messages. Requires an `active` share for that viewer
     on that stream, joins `stream_membership` to `messages`, returns only
-    `id, sender, body_ciphertext, received_at, direction, device_id, device_msg_id, owner_id`, and writes the audit row and bumps
+    `id, sender, body_ciphertext, received_at, direction, device_id, device_msg_id, owner_id, membership_seq`, and writes the audit row and bumps
     `last_read_at` in the same transaction (no read without an audit row).
-    The `viewer` argument is always the authenticated user id resolved from the
-    session, JWT or PAT, never client input.
+    `order` mirrors `GET /v1/streams/{id}/messages`: `received_at` (browse keyset
+    via `cursor_t`/`cursor_id`) or `sequence` (resume via exclusive `after_seq` on
+    `membership_seq`, STH-80). The `viewer` argument is always the authenticated
+    user id resolved from the session, JWT or PAT, never client input.
 * **Encryption:** bodies are encrypted with the **owner's** DEK, and the AAD is
   `owner_id + device_id + device_msg_id`. So the app decrypts with the owner's
   key context, not the viewer's. The wrapped DEK lives in `user_keys`, which is

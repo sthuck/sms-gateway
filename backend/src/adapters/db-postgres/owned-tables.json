@@ -8,6 +8,7 @@
   "user_keys",
   "streams",
   "stream_membership",
+  "stream_shares",
   "agent_clients",
   "agent_grants",
   "audit_log",

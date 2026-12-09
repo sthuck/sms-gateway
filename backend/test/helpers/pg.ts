@@ -306,6 +306,15 @@ export async function seedTwoOwners(admin: Pool): Promise<SeededOwners> {
       [userA, userB],
     );
 
+    await client.query(
+      `INSERT INTO stream_shares (
+         owner_id, stream_id, invitee_email, grantee_id, status
+       ) VALUES
+         ($1, $2, 'grantee-a@example.com', NULL, 'pending'),
+         ($3, $4, 'grantee-b@example.com', NULL, 'pending')`,
+      [userA, streamA, userB, streamB],
+    );
+
     await client.query("COMMIT");
 
     return {

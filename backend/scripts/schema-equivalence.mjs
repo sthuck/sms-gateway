@@ -201,7 +201,7 @@ async function main() {
       // expected-catalog.json is the baseline stamp fingerprint. Ignore
       // post-baseline objects (added by 0001+) when comparing to migrate:up head.
       const POST_BASELINE_RE =
-        /\b(user_keys|owner_access_tokens|lookup_owner_access_token|membership_seq|last_membership_seq)\b/;
+        /\b(user_keys|owner_access_tokens|lookup_owner_access_token|membership_seq|last_membership_seq|stream_shares|share_status|share_list_incoming|shared_stream_list|share_respond|share_leave|claim_pending_shares|shared_stream_page)\b/;
       if (process.env.SMS_UPDATE_EXPECTED_CATALOG === "1") {
         console.warn(
           "SMS_UPDATE_EXPECTED_CATALOG=1 ignored: expected-catalog.json must stay baseline-only. " +

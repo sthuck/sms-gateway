@@ -60,6 +60,7 @@ describe.skipIf(!migratorOk)("RLS owner isolation", () => {
         "messages",
         "streams",
         "stream_membership",
+        "stream_shares",
         "agent_clients",
         "agent_grants",
         "audit_log",

@@ -10,6 +10,7 @@ import {
   PgPairRateLimiter,
   PgReplayCache,
   PgSessionRepository,
+  PgShareRepository,
   PgStreamRepository,
   PgUserRepository,
   DEFAULT_RATE_LIMIT_CONFIG,
@@ -26,6 +27,7 @@ import {
   MemoryQueuePublisher,
   MemoryReplayCache,
   MemorySessionRepository,
+  MemoryShareRepository,
   MemoryStreamRepository,
   MemoryUserRepository,
 } from "../application/fakes/memory-ports.js";
@@ -235,6 +237,60 @@ describe("outbound port contracts (null = not found; infra throws Infrastructure
       ).rejects.toBeInstanceOf(InfrastructureError);
       await expect(
         streams.removeMembership({ ownerId: OWNER, streamId: OWNER, messageId: OWNER }),
+      ).rejects.toBeInstanceOf(InfrastructureError);
+    });
+
+    it("ShareRepository: null/false on miss; every method → InfrastructureError on fault", async () => {
+      const shares = new MemoryShareRepository();
+      await expect(
+        shares.insert({ ownerId: OWNER, streamId: OWNER, inviteeEmail: "a@b.c" }),
+      ).resolves.toBeNull();
+      await expect(shares.listByStream(OWNER, OWNER)).resolves.toBeNull();
+      await expect(shares.revoke(OWNER, OWNER, OWNER)).resolves.toBe("missing");
+      await expect(shares.listIncoming({ viewerId: OWNER })).resolves.toEqual([]);
+      await expect(shares.listSharedStreams(OWNER)).resolves.toEqual([]);
+      await expect(
+        shares.respond({ viewerId: OWNER, shareId: OWNER, accept: true }),
+      ).resolves.toBeNull();
+      await expect(shares.leave({ viewerId: OWNER, shareId: OWNER })).resolves.toBeNull();
+      await expect(
+        shares.claimPending({ viewerId: OWNER, accountEmail: "a@b.c" }),
+      ).resolves.toEqual([]);
+      await expect(
+        shares.pageMessages({
+          viewerId: OWNER,
+          streamId: OWNER,
+          limit: 10,
+          order: "received_at",
+        }),
+      ).resolves.toEqual({ messages: null });
+
+      shares.fault.throwInfra = true;
+      await expect(
+        shares.insert({ ownerId: OWNER, streamId: OWNER, inviteeEmail: "a@b.c" }),
+      ).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(shares.listByStream(OWNER, OWNER)).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(shares.revoke(OWNER, OWNER, OWNER)).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(shares.listIncoming({ viewerId: OWNER })).rejects.toBeInstanceOf(
+        InfrastructureError,
+      );
+      await expect(shares.listSharedStreams(OWNER)).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(
+        shares.respond({ viewerId: OWNER, shareId: OWNER, accept: true }),
+      ).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(shares.leave({ viewerId: OWNER, shareId: OWNER })).rejects.toBeInstanceOf(
+        InfrastructureError,
+      );
+      await expect(
+        shares.claimPending({ viewerId: OWNER, accountEmail: "a@b.c" }),
+      ).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(
+        shares.pageMessages({
+          viewerId: OWNER,
+          streamId: OWNER,
+          limit: 10,
+          order: "sequence",
+        }),
       ).rejects.toBeInstanceOf(InfrastructureError);
     });
 
@@ -517,6 +573,60 @@ describe("outbound port contracts (null = not found; infra throws Infrastructure
       ).rejects.toBeInstanceOf(InfrastructureError);
       await expect(
         broken.removeMembership({ ownerId: OWNER, streamId: OWNER, messageId: OWNER }),
+      ).rejects.toBeInstanceOf(InfrastructureError);
+    });
+
+    it("PgShareRepository: null/false on miss; every method → InfrastructureError on fault", async () => {
+      const ok = new PgShareRepository(appPool);
+      await expect(
+        ok.insert({ ownerId: OWNER, streamId: OWNER, inviteeEmail: "a@b.c" }),
+      ).resolves.toBeNull();
+      await expect(ok.listByStream(OWNER, OWNER)).resolves.toBeNull();
+      await expect(ok.revoke(OWNER, OWNER, OWNER)).resolves.toBe("missing");
+      await expect(ok.listIncoming({ viewerId: OWNER })).resolves.toEqual([]);
+      await expect(ok.listSharedStreams(OWNER)).resolves.toEqual([]);
+      await expect(
+        ok.respond({ viewerId: OWNER, shareId: OWNER, accept: true }),
+      ).resolves.toBeNull();
+      await expect(ok.leave({ viewerId: OWNER, shareId: OWNER })).resolves.toBeNull();
+      await expect(ok.claimPending({ viewerId: OWNER, accountEmail: "a@b.c" })).resolves.toEqual(
+        [],
+      );
+      await expect(
+        ok.pageMessages({
+          viewerId: OWNER,
+          streamId: OWNER,
+          limit: 10,
+          order: "received_at",
+        }),
+      ).resolves.toEqual({ messages: null });
+
+      const broken = new PgShareRepository(exploding);
+      await expect(
+        broken.insert({ ownerId: OWNER, streamId: OWNER, inviteeEmail: "a@b.c" }),
+      ).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(broken.listByStream(OWNER, OWNER)).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(broken.revoke(OWNER, OWNER, OWNER)).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(broken.listIncoming({ viewerId: OWNER })).rejects.toBeInstanceOf(
+        InfrastructureError,
+      );
+      await expect(broken.listSharedStreams(OWNER)).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(
+        broken.respond({ viewerId: OWNER, shareId: OWNER, accept: true }),
+      ).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(broken.leave({ viewerId: OWNER, shareId: OWNER })).rejects.toBeInstanceOf(
+        InfrastructureError,
+      );
+      await expect(
+        broken.claimPending({ viewerId: OWNER, accountEmail: "a@b.c" }),
+      ).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(
+        broken.pageMessages({
+          viewerId: OWNER,
+          streamId: OWNER,
+          limit: 10,
+          order: "sequence",
+        }),
       ).rejects.toBeInstanceOf(InfrastructureError);
     });
   });

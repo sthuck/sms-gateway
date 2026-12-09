@@ -29,6 +29,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
@@ -62,6 +63,7 @@ export const streamBackfillStatus = pgEnum("stream_backfill_status", [
   "failed",
 ]);
 export const matchedBy = pgEnum("matched_by", ["rule", "ai"]);
+export const shareStatus = pgEnum("share_status", ["pending", "active", "declined", "revoked"]);
 export const agentClientKind = pgEnum("agent_client_kind", ["api_key", "oauth"]);
 export const auditActorType = pgEnum("audit_actor_type", ["user", "device", "agent"]);
 
@@ -282,6 +284,48 @@ export const streamMembership = pgTable(
   ],
 ).enableRLS();
 
+/**
+ * Per-stream read-only sharing (Phase 7 / STH-69). RLS on stream owner_id;
+ * grantee access is via SECURITY DEFINER functions only (no second policy).
+ */
+export const streamShares = pgTable(
+  "stream_shares",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    streamId: uuid("stream_id")
+      .notNull()
+      .references(() => streams.id, { onDelete: "cascade" }),
+    inviteeEmail: text("invitee_email").notNull(),
+    granteeId: uuid("grantee_id").references(() => users.id, { onDelete: "cascade" }),
+    status: shareStatus("status").notNull().default("pending"),
+    invitedAt: timestamp("invited_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true })
+      .notNull()
+      .default(sql`now() + interval '14 days'`),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    endedBy: uuid("ended_by"),
+    lastReadAt: timestamp("last_read_at", { withTimezone: true }),
+  },
+  (t) => [
+    check(
+      "stream_shares_active_requires_grantee",
+      sql`${t.status} <> 'active' OR ${t.granteeId} IS NOT NULL`,
+    ),
+    uniqueIndex("stream_shares_stream_invitee_pending_active_unique")
+      .on(t.streamId, t.inviteeEmail)
+      .where(sql`${t.status} IN ('pending', 'active')`),
+    index("idx_stream_shares_owner_stream").on(t.ownerId, t.streamId),
+    index("idx_stream_shares_grantee_status")
+      .on(t.granteeId, t.status)
+      .where(sql`${t.granteeId} IS NOT NULL`),
+    pgPolicy("owner_isolation", ownerIsolation),
+  ],
+).enableRLS();
+
 export const agentClients = pgTable(
   "agent_clients",
   {
@@ -497,6 +541,7 @@ export const OWNED_TABLES = ownedTablesJson as unknown as readonly [
   "user_keys",
   "streams",
   "stream_membership",
+  "stream_shares",
   "agent_clients",
   "agent_grants",
   "audit_log",
