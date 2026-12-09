@@ -80,7 +80,9 @@ export function installFakeApi(state: FakeApiState) {
       const index = state.incoming.findIndex((s) => s.id === id);
       if (index < 0 || state.gone.has(id)) return problem(404, "not_found");
       const current = state.incoming[index] as IncomingShare;
-      if (action === "accept") {
+      // Contract: accept/decline need a pending invite, leave needs an active share; anything
+      // else (expired, ended, foreign, unknown) is the same 404.
+      if (action === "accept" && current.status === "pending") {
         const accepted = {
           ...current,
           status: "active" as const,
@@ -89,14 +91,15 @@ export function installFakeApi(state: FakeApiState) {
         state.incoming[index] = accepted;
         return json(200, accepted);
       }
-      if (action === "decline") {
+      if (action === "decline" && current.status === "pending") {
         state.incoming.splice(index, 1);
         return json(200, { ...current, status: "declined" });
       }
-      if (method === "DELETE") {
+      if (!action && method === "DELETE" && current.status === "active") {
         state.incoming.splice(index, 1);
         return json(204, null);
       }
+      return problem(404, "not_found");
     }
     if (path === "/v1/streams")
       return json(200, { streams: Object.values(state.streams), limit: 100 });

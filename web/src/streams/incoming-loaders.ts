@@ -24,7 +24,7 @@ export const sharedWithMeLoader = (api: Client) => async (): Promise<SharedWithM
  */
 export const pendingInvitesLoader = (api: Client) => async (): Promise<PendingInvitesData> => {
   try {
-    return { pendingInvites: pendingInviteCount(await listShares(api), Date.now()) };
+    return { pendingInvites: pendingInviteCount(await listShares(api)) };
   } catch {
     return { pendingInvites: null };
   }

@@ -2,10 +2,10 @@ import { useFetcher } from "react-router-dom";
 import type { StreamShare } from "../../api/types";
 import type { StreamActionFailure } from "../loaders";
 import { isRevokeSucceeded, revokeActionPath, type RevokeSucceeded } from "../share-actions";
-import { canRevokeShare, displayShareStatus } from "../shares";
+import { canRevokeShare } from "../shares";
 import { ShareStatusBadge } from "./ShareStatusBadge";
 
-type Props = { share: StreamShare; streamName: string; now: number };
+type Props = { share: StreamShare; streamName: string };
 
 function confirmMessage(share: StreamShare, streamName: string, status: string): string {
   return status === "pending"
@@ -13,9 +13,9 @@ function confirmMessage(share: StreamShare, streamName: string, status: string):
     : `Revoke ${share.invitee_email}'s access to "${streamName}"? They lose access immediately.`;
 }
 
-export function ShareRow({ share, streamName, now }: Props) {
+export function ShareRow({ share, streamName }: Props) {
   const fetcher = useFetcher<RevokeSucceeded | StreamActionFailure>();
-  const status = displayShareStatus(share, now);
+  const status = share.status;
   const revoking = fetcher.state !== "idle";
   const failure = fetcher.data && !isRevokeSucceeded(fetcher.data) ? fetcher.data : null;
 

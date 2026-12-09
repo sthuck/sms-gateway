@@ -1,28 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { makeShare } from "../test/streams-fixtures";
-import { activeShareCount, canRevokeShare, displayShareStatus, rulesChangeWarning } from "./shares";
+import {
+  activeShareCount,
+  canRevokeShare,
+  rulesChangeWarning,
+  SHARE_STATUS_LABELS,
+} from "./shares";
 
-const NOW = Date.parse("2026-12-10T00:00:00.000Z");
-
-describe("share display helpers", () => {
-  it("derives expired from a pending invite past its expiry only", () => {
-    const past = "2026-12-09T00:00:00.000Z";
-    expect(displayShareStatus(makeShare({ status: "pending", expires_at: past }), NOW)).toBe(
-      "expired",
-    );
-    expect(
-      displayShareStatus(
-        makeShare({ status: "pending", expires_at: "2026-12-20T00:00:00.000Z" }),
-        NOW,
-      ),
-    ).toBe("pending");
-    expect(displayShareStatus(makeShare({ status: "active", expires_at: past }), NOW)).toBe(
-      "active",
-    );
-    expect(displayShareStatus(makeShare({ status: "revoked", expires_at: past }), NOW)).toBe(
-      "revoked",
-    );
-    expect(displayShareStatus(makeShare({ status: "declined" }), NOW)).toBe("declined");
+describe("share helpers", () => {
+  it("labels every server status, including expired", () => {
+    expect(SHARE_STATUS_LABELS).toEqual({
+      pending: "Pending",
+      active: "Active",
+      declined: "Declined",
+      revoked: "Revoked",
+      expired: "Expired",
+    });
   });
 
   it("allows revoking only pending and active shares", () => {
@@ -38,6 +31,7 @@ describe("share display helpers", () => {
       makeShare({ id: "a", status: "active" }),
       makeShare({ id: "b", status: "pending" }),
       makeShare({ id: "c", status: "active" }),
+      makeShare({ id: "d", status: "expired" }),
     ];
     expect(activeShareCount(shares)).toBe(2);
     expect(rulesChangeWarning(2)).toBe("Changing rules changes what 2 people see");

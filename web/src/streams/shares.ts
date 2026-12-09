@@ -1,9 +1,6 @@
 import type { ShareStatus, StreamShare } from "../api/types";
 
-/** Owner-facing status; `expired` may come from the API or be derived from `expires_at`. */
-export type ShareDisplayStatus = ShareStatus;
-
-export const SHARE_STATUS_LABELS: Record<ShareDisplayStatus, string> = {
+export const SHARE_STATUS_LABELS: Record<ShareStatus, string> = {
   pending: "Pending",
   active: "Active",
   declined: "Declined",
@@ -11,14 +8,8 @@ export const SHARE_STATUS_LABELS: Record<ShareDisplayStatus, string> = {
   expired: "Expired",
 };
 
-export function displayShareStatus(share: StreamShare, now: number): ShareDisplayStatus {
-  if (share.status === "expired") return "expired";
-  if (share.status === "pending" && Date.parse(share.expires_at) <= now) return "expired";
-  return share.status;
-}
-
 /** Pending invites and active shares can be revoked; ended ones cannot. */
-export function canRevokeShare(status: ShareDisplayStatus): boolean {
+export function canRevokeShare(status: ShareStatus): boolean {
   return status === "pending" || status === "active";
 }
 
