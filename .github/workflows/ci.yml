@@ -105,6 +105,8 @@ jobs:
         run: pnpm migrate:up
       - name: Schema equivalence (legacy+stamp ≡ drizzle baseline)
         run: pnpm schema:equivalence
+      - name: Stream sharing tenant-isolation suite (STH-74)
+        run: pnpm exec vitest run test/security/stream-sharing-isolation.test.ts
       - name: Test
         run: pnpm test
       - name: Build Docker image
