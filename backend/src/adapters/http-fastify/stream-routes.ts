@@ -54,6 +54,7 @@ function toDto(stream: Stream) {
     ai_prompt: stream.aiPrompt,
     version: stream.version,
     backfill_status: stream.backfillStatus,
+    shared: false,
     created_at: stream.createdAt.toISOString(),
     updated_at: stream.updatedAt.toISOString(),
   };

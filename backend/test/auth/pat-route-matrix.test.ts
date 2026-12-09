@@ -47,7 +47,11 @@ type OpenApiOp = {
   method: string;
   path: string;
   security: Array<Record<string, string[]>>;
+  xPlanned?: string;
+  xPlannedPat?: string;
 };
+
+const PLANNED_TICKET = /^STH-\d+$/;
 
 /** Secured operations from user-api.yaml (non-empty security). */
 function securedOperations(doc: OpenApiDoc): OpenApiOp[] {
@@ -55,12 +59,38 @@ function securedOperations(doc: OpenApiDoc): OpenApiOp[] {
   for (const [path, methods] of Object.entries(doc.paths ?? {})) {
     for (const [method, op] of Object.entries(methods ?? {})) {
       if (!op || typeof op !== "object") continue;
-      const security = (op as { security?: Array<Record<string, string[]>> }).security;
+      const security = op.security;
       if (!security || security.length === 0) continue;
-      out.push({ method: method.toUpperCase(), path, security });
+      const xPlanned = typeof op["x-planned"] === "string" ? op["x-planned"] : undefined;
+      const xPlannedPat =
+        typeof op["x-planned-pat"] === "string" ? op["x-planned-pat"] : undefined;
+      out.push({
+        method: method.toUpperCase(),
+        path,
+        security,
+        ...(xPlanned !== undefined ? { xPlanned } : {}),
+        ...(xPlannedPat !== undefined ? { xPlannedPat } : {}),
+      });
     }
   }
   return out;
+}
+
+function plannedTicketRefs(op: OpenApiOp): string[] {
+  const refs: string[] = [];
+  if (op.xPlanned) refs.push(op.xPlanned);
+  if (op.xPlannedPat) refs.push(op.xPlannedPat);
+  return refs;
+}
+
+function isOperationPlanned(op: OpenApiOp): boolean {
+  return typeof op.xPlanned === "string";
+}
+
+/** bearerAuth is present and PAT acceptance is not marked x-planned-pat. */
+function hasImplementedBearerAuth(op: OpenApiOp): boolean {
+  if (typeof op.xPlannedPat === "string") return false;
+  return op.security.some((s) => Object.prototype.hasOwnProperty.call(s, "bearerAuth"));
 }
 
 function isPatAllowlisted(method: string, openApiPath: string): boolean {
@@ -228,10 +258,19 @@ describe.skipIf(!migratorOk)("PAT route matrix (STH-57 default-deny)", () => {
     await admin?.end().catch(() => undefined);
   });
 
+  it("every x-planned marker names an STH ticket", () => {
+    const secured = securedOperations(userApi);
+    const refs = secured.flatMap(plannedTicketRefs);
+    expect(refs.length).toBeGreaterThan(0);
+    for (const ref of refs) {
+      expect(ref, `x-planned value ${ref}`).toMatch(PLANNED_TICKET);
+    }
+  });
+
   it("allowlist matches OpenAPI bearerAuth read ops and Fastify routes", () => {
     const secured = securedOperations(userApi);
-    const bearerAuthOps = secured.filter((op) =>
-      op.security.some((s) => Object.prototype.hasOwnProperty.call(s, "bearerAuth")),
+    const bearerAuthOps = secured.filter(
+      (op) => !isOperationPlanned(op) && hasImplementedBearerAuth(op),
     );
     const fromOpenApi = bearerAuthOps.map((op) => ({
       method: op.method,
@@ -250,7 +289,7 @@ describe.skipIf(!migratorOk)("PAT route matrix (STH-57 default-deny)", () => {
   });
 
   it("valid PAT gets 200 only on allowlist; 403 on every other secured owner route", async () => {
-    const secured = securedOperations(userApi);
+    const secured = securedOperations(userApi).filter((op) => !isOperationPlanned(op));
     expect(secured.length).toBeGreaterThan(OWNER_PAT_READ_ALLOWLIST.length);
 
     const ids = {

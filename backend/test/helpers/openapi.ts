@@ -14,22 +14,20 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 
 export type JsonSchema = Record<string, unknown>;
 
-export type OpenApiDoc = {
-  paths: Record<
+export type OpenApiOperation = {
+  security?: Array<Record<string, string[]>>;
+  "x-planned"?: string;
+  "x-planned-pat"?: string;
+  responses: Record<
     string,
-    Record<
-      string,
-      {
-        security?: Array<Record<string, string[]>>;
-        responses: Record<
-          string,
-          {
-            content?: Record<string, { schema?: JsonSchema }>;
-          }
-        >;
-      }
-    >
+    {
+      content?: Record<string, { schema?: JsonSchema }>;
+    }
   >;
+};
+
+export type OpenApiDoc = {
+  paths: Record<string, Record<string, OpenApiOperation>>;
   components?: {
     schemas?: Record<string, JsonSchema>;
     responses?: Record<string, unknown>;

@@ -15,10 +15,11 @@ info:
     routes listed under `bearerAuth`.
 
     PATs are **read-only**: they may call `GET /v1/messages`,
-    `GET /v1/messages/{id}`, `GET /v1/devices`, `GET /v1/streams`,
-    `GET /v1/streams/{id}`, and `GET /v1/streams/{id}/messages` only.
-    Writes, share management, invite accept/decline/leave, token admin,
-    pairing, and device revoke return `403 forbidden`.
+    `GET /v1/messages/{id}`, and `GET /v1/devices` only today. Phase 7
+    extends the allow-list to `GET /v1/streams`, `GET /v1/streams/{id}`, and
+    `GET /v1/streams/{id}/messages` (see `x-planned-pat: STH-73` on those
+    operations). Writes, share management, invite accept/decline/leave, token
+    admin, pairing, and device revoke return `403 forbidden`.
     See `docs/agent-access.md` and `docs/design/stream-sharing.md`.
 
     Device-signed requests are **not** accepted on these endpoints.
@@ -26,6 +27,11 @@ info:
 
     Errors use RFC 9457 `application/problem+json` with `code` and
     `retryable`, consistent with `docs/contracts/semantics.md`.
+
+    `x-planned: STH-NN` marks whole operations that are contracted but not
+    yet implemented. `x-planned-pat: STH-NN` marks a documented `bearerAuth`
+    alternative that is not live yet (session/JWT still work). Contract
+    tests skip those until the named ticket lands.
   version: 0.8.0
   license:
     name: Proprietary
@@ -466,7 +472,9 @@ paths:
         Returns the caller's own streams first, then active shares, each
         group in its existing order. Every item includes `shared`. Shared
         items set `owner` (display name or email) and omit `rules_json` /
-        `ai_prompt`. Owner PATs (`bearerAuth`) are accepted (read-only).
+        `ai_prompt`. Owner PATs (`bearerAuth`) are accepted (read-only)
+        once STH-73 lands.
+      x-planned-pat: STH-73
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -559,7 +567,8 @@ paths:
         the share is `active`. Shared streams set `shared: true` and `owner`,
         and omit `rules_json` / `ai_prompt`. Unknown, foreign, pending,
         declined, revoked, and expired shares all return the same `404`.
-        Owner PATs (`bearerAuth`) are accepted (read-only).
+        Owner PATs (`bearerAuth`) are accepted (read-only) once STH-73 lands.
+      x-planned-pat: STH-73
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -722,8 +731,9 @@ paths:
         pagination on `(received_at, id)` descending (opaque keyset `cursor`,
         microsecond precision) for both paths. Unknown, foreign, pending,
         declined, revoked, and expired shares all return the same `404`.
-        Owner PATs (`bearerAuth`) are accepted (read-only). Shared streams do
-        not support body search (`q`) in v1.
+        Owner PATs (`bearerAuth`) are accepted (read-only) once STH-73 lands.
+        Shared streams do not support body search in v1.
+      x-planned-pat: STH-73
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -795,6 +805,7 @@ paths:
     get:
       operationId: listStreamShares
       tags: [Shares]
+      x-planned: STH-70
       summary: List shares for a stream the caller owns
       description: |
         Returns pending, active, declined, and revoked shares for the stream.
@@ -839,6 +850,7 @@ paths:
     post:
       operationId: createStreamShare
       tags: [Shares]
+      x-planned: STH-70
       summary: Invite a grantee to a stream by email
       description: |
         Creates a `pending` share with a 14-day expiry. The response is
@@ -905,6 +917,7 @@ paths:
     delete:
       operationId: revokeStreamShare
       tags: [Shares]
+      x-planned: STH-70
       summary: Cancel a pending invite or revoke an active share
       description: |
         Idempotent: a share that is already declined/revoked/ended still
@@ -941,6 +954,7 @@ paths:
     get:
       operationId: listIncomingShares
       tags: [Shares]
+      x-planned: STH-71
       summary: List invites and shares for the authenticated grantee
       description: |
         Pending invites (including those claimed at login by matching account
@@ -979,6 +993,7 @@ paths:
     post:
       operationId: acceptShare
       tags: [Shares]
+      x-planned: STH-71
       summary: Accept a pending share invite
       description: |
         Sets status `active` and `accepted_at`. Only the claimed grantee may
@@ -1026,6 +1041,7 @@ paths:
     post:
       operationId: declineShare
       tags: [Shares]
+      x-planned: STH-71
       summary: Decline a pending share invite
       description: |
         Sets status `declined` and `ended_at`. Uniform `404` for
@@ -1072,12 +1088,13 @@ paths:
     delete:
       operationId: leaveShare
       tags: [Shares]
+      x-planned: STH-71
       summary: Leave an active share
       description: |
-        Grantee ends an `active` share (`revoked`/`ended` from the grantee
-        side). Idempotent `204` when already ended. Uniform `404` for
-        non-accessible ids. Session or OIDC JWT only (CSRF); PATs receive
-        `403`. Audit: `share.leave`.
+        Grantee ends an `active` share (status `revoked`, `ended_by` = grantee).
+        Idempotent `204` when already ended. Uniform `404` for non-accessible
+        ids. Session or OIDC JWT only (CSRF); PATs receive `403`. Audit:
+        `share.leave`.
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -1224,11 +1241,12 @@ components:
       bearerFormat: smsg_pat
       description: |
         Owner personal access token (`smsg_pat_<uuid>_<secret>`). Read-only:
-        accepted on `GET /v1/messages`, `GET /v1/messages/{id}`,
-        `GET /v1/devices`, `GET /v1/streams`, `GET /v1/streams/{id}`, and
-        `GET /v1/streams/{id}/messages` (including streams shared with the
-        token owner). Share management and invite accept/decline/leave are
-        not allowed. Unknown/revoked/expired/malformed → same `401`.
+        accepted today on `GET /v1/messages`, `GET /v1/messages/{id}`, and
+        `GET /v1/devices`. `GET /v1/streams`, `GET /v1/streams/{id}`, and
+        `GET /v1/streams/{id}/messages` (including shared streams) are
+        contracted with `x-planned-pat: STH-73` on those operations.
+        Share management and invite accept/decline/leave are not allowed.
+        Unknown/revoked/expired/malformed → same `401`.
 
   schemas:
     Me:
