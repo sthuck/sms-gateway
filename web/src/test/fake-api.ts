@@ -1,5 +1,11 @@
 import { vi } from "vitest";
-import type { AnyStream, IncomingShare, StreamMessageList, StreamShare } from "../api/types";
+import type {
+  AiOptout,
+  AnyStream,
+  IncomingShare,
+  StreamMessageList,
+  StreamShare,
+} from "../api/types";
 
 const ME = {
   id: "u1",
@@ -24,6 +30,12 @@ export type FakeApiState = {
   /** Stream ids whose reads answer 404 (revoked or expired share). */
   revokedStreams: Set<string>;
   shares: StreamShare[];
+  /** AI sender opt-outs (`/v1/ai-optouts`), newest first. */
+  aiOptouts: AiOptout[];
+  /** When set, `GET /v1/ai-optouts` fails with this status. */
+  aiOptoutsFailure: number | null;
+  /** Opt-out ids whose delete answers 404 (removed elsewhere). */
+  aiOptoutsGone: Set<string>;
 };
 
 export function makeFakeState(overrides: Partial<FakeApiState> = {}): FakeApiState {
@@ -36,6 +48,9 @@ export function makeFakeState(overrides: Partial<FakeApiState> = {}): FakeApiSta
     pageFailure: null,
     revokedStreams: new Set(),
     shares: [],
+    aiOptouts: [],
+    aiOptoutsFailure: null,
+    aiOptoutsGone: new Set(),
     ...overrides,
   };
 }
@@ -50,6 +65,67 @@ function json(status: number, body: unknown): Response {
 
 const problem = (status: number, code: string) =>
   json(status, { type: "x", title: code, status, code, retryable: false });
+
+const OPTOUT_PATTERN_RE = /^[A-Za-z0-9+._() -]+\*?$/;
+export const FAKE_OPTOUT_CAP = 3;
+
+/** Match key like the server: lowercase alphanumerics, trailing `*` kept. */
+const normalizeOptout = (pattern: string) => pattern.toLowerCase().replace(/[^a-z0-9*+]/g, "");
+
+const problemWithErrors = (
+  status: number,
+  code: string,
+  detail: string,
+  errors: { path: string; message: string }[],
+) => json(status, { type: "x", title: code, status, code, detail, retryable: false, errors });
+
+/** In-memory `/v1/ai-optouts` following the contract: 201, 400 (+ cap), 409 duplicate, 404. */
+function handleAiOptouts(
+  state: FakeApiState,
+  path: string,
+  method: string,
+  init: RequestInit | undefined,
+): Response {
+  if (path === "/v1/ai-optouts" && method === "GET") {
+    return state.aiOptoutsFailure
+      ? problem(state.aiOptoutsFailure, "internal_error")
+      : json(200, { optouts: state.aiOptouts });
+  }
+  if (path === "/v1/ai-optouts" && method === "POST") {
+    const { pattern } = JSON.parse(String(init?.body ?? "{}")) as { pattern?: string };
+    if (typeof pattern !== "string" || pattern.length > 65 || !OPTOUT_PATTERN_RE.test(pattern)) {
+      return problemWithErrors(400, "invalid_request", "Invalid request body", [
+        { path: "pattern", message: "Pattern has invalid characters or length" },
+      ]);
+    }
+    const normalized = normalizeOptout(pattern);
+    if (state.aiOptouts.some((o) => o.normalized === normalized)) {
+      return problemWithErrors(409, "conflict", "Opt-out pattern already exists", [
+        { path: "pattern", message: "Opt-out pattern already exists" },
+      ]);
+    }
+    if (state.aiOptouts.length >= FAKE_OPTOUT_CAP) {
+      const message = `At most ${FAKE_OPTOUT_CAP} AI opt-outs per owner`;
+      return problemWithErrors(400, "ai_optout_limit", message, [{ path: "pattern", message }]);
+    }
+    const created: AiOptout = {
+      id: `optout-${normalized}`,
+      pattern,
+      normalized,
+      created_at: "2026-12-09T12:00:00.000Z",
+    };
+    state.aiOptouts = [created, ...state.aiOptouts];
+    return json(201, created);
+  }
+  const id = path.split("/").pop() ?? "";
+  if (method === "DELETE") {
+    const exists = state.aiOptouts.some((o) => o.id === id) && !state.aiOptoutsGone.has(id);
+    if (!exists) return problem(404, "not_found");
+    state.aiOptouts = state.aiOptouts.filter((o) => o.id !== id);
+    return json(204, null);
+  }
+  return problem(404, "not_found");
+}
 
 /**
  * One mock for the whole file: the route client is a module singleton that keeps the `fetch` it
@@ -69,6 +145,9 @@ export function installFakeApi(state: FakeApiState) {
     const method = (init?.method ?? "GET").toUpperCase();
 
     if (path === "/v1/auth/me") return json(200, ME);
+    if (path === "/v1/ai-optouts" || path.startsWith("/v1/ai-optouts/")) {
+      return handleAiOptouts(state, path, method, init);
+    }
     if (path === "/v1/shares/incoming") {
       return state.incomingFailure
         ? problem(state.incomingFailure, "internal_error")

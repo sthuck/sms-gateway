@@ -152,6 +152,17 @@ With the flag on, grantees get:
 With the flag off, shared streams are filtered out of the list, `/shared` is not registered and
 no grantee endpoint is called.
 
+## AI opt-outs (STH-29)
+
+`/settings/ai-optouts` (nav: **AI opt-outs**) manages the owner's sender opt-outs through
+`/v1/ai-optouts` (session/JWT only; the cookie + CSRF client is used). The page lists opt-outs
+(pattern plus the server's match key), adds one with a form, and removes one (with a confirm).
+Server field errors (`400 invalid_request`, `409 conflict` for a duplicate, `400 ai_optout_limit`
+for the 100-per-owner cap) carry `errors[].path: "pattern"` and show inline at the input. The list
+is unpaginated by contract. A failed load shows an inline error with a retry, and an empty list
+shows an explanatory empty state. Code lives in `src/ai-optouts/` (loader, actions, small
+components) and `src/pages/AiOptoutsPage.tsx`.
+
 Session boot uses `GET /v1/auth/me`; server/network errors during boot show
 **Retry** without clearing an existing session (401 still means sign-in required).
 

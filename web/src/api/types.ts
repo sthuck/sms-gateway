@@ -258,3 +258,22 @@ export type IncomingShare = {
 export type IncomingShareList = {
   shares: IncomingShare[];
 };
+
+/** A sender pattern the owner excluded from AI classification (`/v1/ai-optouts`). */
+export type AiOptout = {
+  id: string;
+  /** What the owner typed; may end with `*` for a prefix match. */
+  pattern: string;
+  /** The server's match key (normalised; trailing `*` kept). */
+  normalized: string;
+  created_at: string;
+};
+
+/** The list is unpaginated: the server caps an owner at 100 opt-outs. */
+export type AiOptoutList = {
+  optouts: AiOptout[];
+};
+
+export type CreateAiOptoutRequest = {
+  pattern: string;
+};
