@@ -27,6 +27,10 @@ Still open (see also Linear STH-6 / architecture canvas):
 
 - Vault/cloud-KMS adapter for KEK wrap (file-based KEK shipped in STH-20; see `docs/encryption.md`)
 
+## Non-goals
+
+- Shared or team inboxes across owners (read-only sharing of individual streams is allowed: Phase 7)
+
 ## Monorepo layout
 
 ```

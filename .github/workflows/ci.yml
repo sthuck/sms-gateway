@@ -35,6 +35,7 @@ jobs:
           filters: |
             backend:
               - 'backend/**'
+              - 'docs/contracts/*.yaml'
               - 'pnpm-workspace.yaml'
               - 'package.json'
               - 'pnpm-lock.yaml'

@@ -15,16 +15,24 @@ info:
     routes listed under `bearerAuth`.
 
     PATs are **read-only**: they may call `GET /v1/messages`,
-    `GET /v1/messages/{id}`, and `GET /v1/devices` only. Writes, streams,
-    token admin, pairing, and device revoke return `403 forbidden`.
-    See `docs/agent-access.md`.
+    `GET /v1/messages/{id}`, and `GET /v1/devices` only today. Phase 7
+    extends the allow-list to `GET /v1/streams`, `GET /v1/streams/{id}`, and
+    `GET /v1/streams/{id}/messages` (see `x-planned-pat: STH-73` on those
+    operations). Writes, share management, invite accept/decline/leave, token
+    admin, pairing, and device revoke return `403 forbidden`.
+    See `docs/agent-access.md` and `docs/design/stream-sharing.md`.
 
     Device-signed requests are **not** accepted on these endpoints.
     Pairing completion and device status live in `device-api.yaml`.
 
     Errors use RFC 9457 `application/problem+json` with `code` and
     `retryable`, consistent with `docs/contracts/semantics.md`.
-  version: 0.7.0
+
+    `x-planned: STH-NN` marks whole operations that are contracted but not
+    yet implemented. `x-planned-pat: STH-NN` marks a documented `bearerAuth`
+    alternative that is not live yet (session/JWT still work). Contract
+    tests skip those until the named ticket lands.
+  version: 0.8.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -45,7 +53,15 @@ tags:
   - name: Messages
     description: Owner inbox — list, get, delete (STH-21)
   - name: Streams
-    description: Owner-facing stream definitions (rules / AI / hybrid)
+    description: |
+      Stream definitions (rules / AI / hybrid). List/get/messages include
+      streams shared with the caller (Phase 7). Create/update/delete and
+      preview remain the caller's own streams only.
+  - name: Shares
+    description: |
+      Per-stream read-only sharing (Phase 7). Owner invite/list/revoke and
+      grantee accept/decline/leave require a session or OIDC JWT — never a
+      PAT. See `docs/design/stream-sharing.md`.
   - name: Tokens
     description: |
       Owner personal access tokens (PATs). Create/list/revoke require a
@@ -451,10 +467,18 @@ paths:
     get:
       operationId: listStreams
       tags: [Streams]
-      summary: List streams for the authenticated owner
+      summary: List own streams plus streams shared with the caller
+      description: |
+        Returns the caller's own streams first, then active shares, each
+        group in its existing order. Every item includes `shared`. Shared
+        items set `owner` (display name or email) and omit `rules_json` /
+        `ai_prompt`. Owner PATs (`bearerAuth`) are accepted (read-only)
+        once STH-73 lands.
+      x-planned-pat: STH-73
       security:
         - sessionCookie: []
         - bearerJwt: []
+        - bearerAuth: []
       parameters:
         - name: limit
           in: query
@@ -466,11 +490,40 @@ paths:
             default: 50
       responses:
         "200":
-          description: Stream list
+          description: Stream list (own + shared)
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/StreamList"
+              examples:
+                own_and_shared:
+                  summary: Own stream followed by a shared stream
+                  value:
+                    streams:
+                      - id: 018f3c2a-9b4d-7e21-a456-426614174001
+                        name: Bank alerts
+                        mode: rules
+                        rules_json:
+                          - type: body_keyword
+                            value: OTP
+                        ai_prompt: null
+                        version: 2
+                        backfill_status: completed
+                        shared: false
+                        created_at: "2026-11-01T10:00:00.000Z"
+                        updated_at: "2026-11-18T09:00:00.000Z"
+                      - id: 018f3c2a-9b4d-7e21-a456-426614174099
+                        name: Parent phone
+                        mode: rules
+                        version: 1
+                        backfill_status: completed
+                        shared: true
+                        owner:
+                          display_name: Alex Parent
+                          email: alex@example.com
+                        created_at: "2026-10-01T08:00:00.000Z"
+                        updated_at: "2026-11-20T12:00:00.000Z"
+                    limit: 50
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
@@ -508,10 +561,18 @@ paths:
     get:
       operationId: getStream
       tags: [Streams]
-      summary: Get one stream by id
+      summary: Get one owned or actively shared stream by id
+      description: |
+        Returns the caller's own stream, or a stream shared with them while
+        the share is `active`. Shared streams set `shared: true` and `owner`,
+        and omit `rules_json` / `ai_prompt`. Unknown, foreign, pending,
+        declined, revoked, and expired shares all return the same `404`.
+        Owner PATs (`bearerAuth`) are accepted (read-only) once STH-73 lands.
+      x-planned-pat: STH-73
       security:
         - sessionCookie: []
         - bearerJwt: []
+        - bearerAuth: []
       parameters:
         - name: id
           in: path
@@ -521,11 +582,41 @@ paths:
             format: uuid
       responses:
         "200":
-          description: Stream
+          description: Stream (own or shared)
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Stream"
+              examples:
+                owned:
+                  summary: Caller's own stream
+                  value:
+                    id: 018f3c2a-9b4d-7e21-a456-426614174001
+                    name: Bank alerts
+                    mode: rules
+                    rules_json:
+                      - type: body_keyword
+                        value: OTP
+                    ai_prompt: null
+                    version: 2
+                    backfill_status: completed
+                    shared: false
+                    created_at: "2026-11-01T10:00:00.000Z"
+                    updated_at: "2026-11-18T09:00:00.000Z"
+                shared:
+                  summary: Stream shared with the caller
+                  value:
+                    id: 018f3c2a-9b4d-7e21-a456-426614174099
+                    name: Parent phone
+                    mode: rules
+                    version: 1
+                    backfill_status: completed
+                    shared: true
+                    owner:
+                      display_name: Alex Parent
+                      email: alex@example.com
+                    created_at: "2026-10-01T08:00:00.000Z"
+                    updated_at: "2026-11-20T12:00:00.000Z"
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
@@ -630,14 +721,23 @@ paths:
     get:
       operationId: listStreamMessages
       tags: [Streams]
-      summary: List messages belonging to a stream
+      summary: List messages belonging to an owned or actively shared stream
       description: |
-        Owner view of messages linked via `stream_membership`. Cursor pagination
-        on `(received_at, id)` descending (opaque keyset `cursor`, microsecond
-        precision). Other owners' streams return `404 not_found` (RLS).
+        If the caller owns the stream: messages linked via `stream_membership`
+        under the caller's RLS, including device / SIM / match metadata.
+        If the caller has an `active` share: served through the shared-read
+        path; each message includes `id`, `sender`, `body`, `received_at`, and
+        `direction` only (no device, SIM, or match confidence). Cursor
+        pagination on `(received_at, id)` descending (opaque keyset `cursor`,
+        microsecond precision) for both paths. Unknown, foreign, pending,
+        declined, revoked, and expired shares all return the same `404`.
+        Owner PATs (`bearerAuth`) are accepted (read-only) once STH-73 lands.
+        Shared streams do not support body search in v1.
+      x-planned-pat: STH-73
       security:
         - sessionCookie: []
         - bearerJwt: []
+        - bearerAuth: []
       parameters:
         - name: id
           in: path
@@ -666,10 +766,352 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/StreamMessageList"
+              examples:
+                owned:
+                  summary: Owner stream message page
+                  value:
+                    messages:
+                      - id: 018f3c2a-9b4d-7e21-a456-426614174010
+                        sender: "+15551212"
+                        body: "Your code is 482913"
+                        received_at: "2026-11-18T09:46:00.000Z"
+                        device_id: 018f3c2a-9b4d-7e21-a456-426614174020
+                        sim_slot: 0
+                        direction: inbound
+                        matched_by: rule
+                        confidence: null
+                        stream_version: 2
+                    next_cursor: null
+                    limit: 50
+                shared:
+                  summary: Shared-stream message page (reduced fields)
+                  value:
+                    messages:
+                      - id: 018f3c2a-9b4d-7e21-a456-426614174010
+                        sender: "+15551212"
+                        body: "Your code is 482913"
+                        received_at: "2026-11-18T09:46:00.000Z"
+                        direction: inbound
+                    next_cursor: null
+                    limit: 50
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/streams/{id}/shares:
+    get:
+      operationId: listStreamShares
+      tags: [Shares]
+      x-planned: STH-70
+      summary: List shares for a stream the caller owns
+      description: |
+        Returns pending, active, declined, and revoked shares for the stream.
+        Session or OIDC JWT only — owner PATs receive `403 forbidden`. Foreign
+        or unknown stream ids return the same `404` as other stream routes.
+      security:
+        - sessionCookie: []
+        - bearerJwt: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Share list for the stream
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StreamShareList"
+              examples:
+                shares:
+                  value:
+                    shares:
+                      - id: 018f3c2a-9b4d-7e21-a456-426614174030
+                        stream_id: 018f3c2a-9b4d-7e21-a456-426614174001
+                        invitee_email: kid@example.com
+                        status: active
+                        invited_at: "2026-12-01T10:00:00.000Z"
+                        expires_at: "2026-12-15T10:00:00.000Z"
+                        accepted_at: "2026-12-01T11:00:00.000Z"
+                        ended_at: null
+                        last_read_at: "2026-12-08T18:22:00.000Z"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      operationId: createStreamShare
+      tags: [Shares]
+      x-planned: STH-70
+      summary: Invite a grantee to a stream by email
+      description: |
+        Creates a `pending` share with a 14-day expiry. The response is
+        identical whether or not an account already exists for the email
+        (uniform `201`) so invites cannot be used as an account-enumeration
+        oracle. Self-invite is rejected (`400`). Caps: 10 shares per stream
+        (pending + active), 25 pending per owner, 20 invites/hour. Session or
+        OIDC JWT only (CSRF on this write); PATs receive `403`. Audit:
+        `share.invite`. No outbound email is sent in v1.
+      security:
+        - sessionCookie: []
+        - bearerJwt: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateStreamShareRequest"
+            examples:
+              invite:
+                value:
+                  email: kid@example.com
+      responses:
+        "201":
+          description: |
+            Invite created. Always `pending`, whether or not the invitee
+            already has an account.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StreamShare"
+              examples:
+                pending_uniform:
+                  summary: Uniform 201 for existing or unknown invitee
+                  value:
+                    id: 018f3c2a-9b4d-7e21-a456-426614174031
+                    stream_id: 018f3c2a-9b4d-7e21-a456-426614174001
+                    invitee_email: kid@example.com
+                    status: pending
+                    invited_at: "2026-12-09T07:00:00.000Z"
+                    expires_at: "2026-12-23T07:00:00.000Z"
+                    accepted_at: null
+                    ended_at: null
+                    last_read_at: null
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /v1/streams/{id}/shares/{shareId}:
+    delete:
+      operationId: revokeStreamShare
+      tags: [Shares]
+      x-planned: STH-70
+      summary: Cancel a pending invite or revoke an active share
+      description: |
+        Idempotent: a share that is already declined/revoked/ended still
+        returns `204`. Session or OIDC JWT only (CSRF); PATs receive `403`.
+        Audit: `share.revoke`. After revoke, the grantee's next stream read
+        (session, PAT, or MCP) returns the same uniform `404`.
+      security:
+        - sessionCookie: []
+        - bearerJwt: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: shareId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Invite canceled or share revoked
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/shares/incoming:
+    get:
+      operationId: listIncomingShares
+      tags: [Shares]
+      x-planned: STH-71
+      summary: List invites and shares for the authenticated grantee
+      description: |
+        Pending invites (including those claimed at login by matching account
+        email) and active shares visible to the caller. Session or OIDC JWT
+        only — PATs receive `403`.
+      security:
+        - sessionCookie: []
+        - bearerJwt: []
+      responses:
+        "200":
+          description: Incoming shares
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IncomingShareList"
+              examples:
+                incoming:
+                  value:
+                    shares:
+                      - id: 018f3c2a-9b4d-7e21-a456-426614174031
+                        stream_id: 018f3c2a-9b4d-7e21-a456-426614174001
+                        stream_name: Bank alerts
+                        status: pending
+                        invited_at: "2026-12-09T07:00:00.000Z"
+                        expires_at: "2026-12-23T07:00:00.000Z"
+                        accepted_at: null
+                        owner:
+                          display_name: Alex Parent
+                          email: alex@example.com
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /v1/shares/{shareId}/accept:
+    post:
+      operationId: acceptShare
+      tags: [Shares]
+      x-planned: STH-71
+      summary: Accept a pending share invite
+      description: |
+        Sets status `active` and `accepted_at`. Only the claimed grantee may
+        accept; expired, foreign, declined, revoked, and unknown ids return
+        the same `404`. Session or OIDC JWT only (CSRF); PATs receive `403`.
+        Audit: `share.accept`.
+      security:
+        - sessionCookie: []
+        - bearerJwt: []
+      parameters:
+        - name: shareId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Share accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IncomingShare"
+              examples:
+                accepted:
+                  value:
+                    id: 018f3c2a-9b4d-7e21-a456-426614174031
+                    stream_id: 018f3c2a-9b4d-7e21-a456-426614174001
+                    stream_name: Bank alerts
+                    status: active
+                    invited_at: "2026-12-09T07:00:00.000Z"
+                    expires_at: "2026-12-23T07:00:00.000Z"
+                    accepted_at: "2026-12-09T08:00:00.000Z"
+                    owner:
+                      display_name: Alex Parent
+                      email: alex@example.com
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/shares/{shareId}/decline:
+    post:
+      operationId: declineShare
+      tags: [Shares]
+      x-planned: STH-71
+      summary: Decline a pending share invite
+      description: |
+        Sets status `declined` and `ended_at`. Uniform `404` for
+        non-accessible ids. Session or OIDC JWT only (CSRF); PATs receive
+        `403`. Audit: `share.decline`.
+      security:
+        - sessionCookie: []
+        - bearerJwt: []
+      parameters:
+        - name: shareId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Share declined
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IncomingShare"
+              examples:
+                declined:
+                  value:
+                    id: 018f3c2a-9b4d-7e21-a456-426614174031
+                    stream_id: 018f3c2a-9b4d-7e21-a456-426614174001
+                    stream_name: Bank alerts
+                    status: declined
+                    invited_at: "2026-12-09T07:00:00.000Z"
+                    expires_at: "2026-12-23T07:00:00.000Z"
+                    accepted_at: null
+                    owner:
+                      display_name: Alex Parent
+                      email: alex@example.com
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/shares/{shareId}:
+    delete:
+      operationId: leaveShare
+      tags: [Shares]
+      x-planned: STH-71
+      summary: Leave an active share
+      description: |
+        Grantee ends an `active` share (status `revoked`, `ended_by` = grantee).
+        Idempotent `204` when already ended. Uniform `404` for non-accessible
+        ids. Session or OIDC JWT only (CSRF); PATs receive `403`. Audit:
+        `share.leave`.
+      security:
+        - sessionCookie: []
+        - bearerJwt: []
+      parameters:
+        - name: shareId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Left the share
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
 
@@ -799,8 +1241,12 @@ components:
       bearerFormat: smsg_pat
       description: |
         Owner personal access token (`smsg_pat_<uuid>_<secret>`). Read-only:
-        accepted on `GET /v1/messages`, `GET /v1/messages/{id}`, and
-        `GET /v1/devices`. Unknown/revoked/expired/malformed → same `401`.
+        accepted today on `GET /v1/messages`, `GET /v1/messages/{id}`, and
+        `GET /v1/devices`. `GET /v1/streams`, `GET /v1/streams/{id}`, and
+        `GET /v1/streams/{id}/messages` (including shared streams) are
+        contracted with `x-planned-pat: STH-73` on those operations.
+        Share management and invite accept/decline/leave are not allowed.
+        Unknown/revoked/expired/malformed → same `401`.
 
   schemas:
     Me:
@@ -993,6 +1439,19 @@ components:
           minimum: 1
           maximum: 200
 
+    StreamOwnerRef:
+      type: object
+      additionalProperties: false
+      description: |
+        Present on shared stream entries. At least one of `display_name` or
+        `email` is set (prefer display name when available).
+      properties:
+        display_name:
+          type: [string, "null"]
+        email:
+          type: [string, "null"]
+          format: email
+
     Stream:
       type: object
       additionalProperties: false
@@ -1000,10 +1459,9 @@ components:
         - id
         - name
         - mode
-        - rules_json
-        - ai_prompt
         - version
         - backfill_status
+        - shared
         - created_at
         - updated_at
       properties:
@@ -1016,15 +1474,25 @@ components:
           $ref: "#/components/schemas/StreamMode"
         rules_json:
           type: array
+          description: "Omitted on shared streams (shared is true)."
           items:
             $ref: "#/components/schemas/StreamRule"
         ai_prompt:
           type: [string, "null"]
+          description: "Omitted on shared streams (shared is true)."
         version:
           type: integer
           minimum: 1
         backfill_status:
           $ref: "#/components/schemas/StreamBackfillStatus"
+        shared:
+          type: boolean
+          description: |
+            `false` for streams the caller owns; `true` for streams shared
+            with the caller (active share only).
+        owner:
+          description: Set when `shared` is true; omitted for owned streams.
+          $ref: "#/components/schemas/StreamOwnerRef"
         created_at:
           type: string
           format: date-time
@@ -1160,17 +1628,16 @@ components:
     StreamMessage:
       type: object
       additionalProperties: false
+      description: |
+        Owned-stream pages include device, SIM, and match metadata. Shared-
+        stream pages include only `id`, `sender`, `body`, `received_at`, and
+        `direction` (other properties omitted).
       required:
         - id
         - sender
         - body
         - received_at
-        - device_id
-        - sim_slot
         - direction
-        - matched_by
-        - confidence
-        - stream_version
       properties:
         id:
           type: string
@@ -1185,19 +1652,24 @@ components:
         device_id:
           type: string
           format: uuid
+          description: Owned streams only; omitted on shared-stream pages.
         sim_slot:
           type: [integer, "null"]
+          description: Owned streams only; omitted on shared-stream pages.
         direction:
           type: string
           enum: [inbound, outbound]
         matched_by:
           type: string
           enum: [rule, ai]
+          description: Owned streams only; omitted on shared-stream pages.
         confidence:
           type: [number, "null"]
+          description: Owned streams only; omitted on shared-stream pages.
         stream_version:
           type: integer
           minimum: 1
+          description: Owned streams only; omitted on shared-stream pages.
 
     StreamMessageList:
       type: object
@@ -1214,6 +1686,120 @@ components:
           type: integer
           minimum: 1
           maximum: 200
+
+    ShareStatus:
+      type: string
+      enum: [pending, active, declined, revoked]
+
+    StreamShare:
+      type: object
+      additionalProperties: false
+      description: |
+        Owner-facing share row. `grantee_id` is never exposed. `invitee_email`
+        is the lowercased address the owner entered.
+      required:
+        - id
+        - stream_id
+        - invitee_email
+        - status
+        - invited_at
+        - expires_at
+        - accepted_at
+        - ended_at
+        - last_read_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        stream_id:
+          type: string
+          format: uuid
+        invitee_email:
+          type: string
+          format: email
+        status:
+          $ref: "#/components/schemas/ShareStatus"
+        invited_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        accepted_at:
+          type: [string, "null"]
+          format: date-time
+        ended_at:
+          type: [string, "null"]
+          format: date-time
+        last_read_at:
+          type: [string, "null"]
+          format: date-time
+
+    StreamShareList:
+      type: object
+      additionalProperties: false
+      required: [shares]
+      properties:
+        shares:
+          type: array
+          items:
+            $ref: "#/components/schemas/StreamShare"
+
+    CreateStreamShareRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          description: Grantee email; stored lowercased. No outbound mail in v1.
+
+    IncomingShare:
+      type: object
+      additionalProperties: false
+      description: Grantee-facing invite or active share (no invitee email echo).
+      required:
+        - id
+        - stream_id
+        - stream_name
+        - status
+        - invited_at
+        - expires_at
+        - accepted_at
+        - owner
+      properties:
+        id:
+          type: string
+          format: uuid
+        stream_id:
+          type: string
+          format: uuid
+        stream_name:
+          type: string
+        status:
+          $ref: "#/components/schemas/ShareStatus"
+        invited_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        accepted_at:
+          type: [string, "null"]
+          format: date-time
+        owner:
+          $ref: "#/components/schemas/StreamOwnerRef"
+
+    IncomingShareList:
+      type: object
+      additionalProperties: false
+      required: [shares]
+      properties:
+        shares:
+          type: array
+          items:
+            $ref: "#/components/schemas/IncomingShare"
 
     OwnerAccessToken:
       type: object
@@ -1313,6 +1899,7 @@ components:
             - csrf_rejected
             - auth_misconfigured
             - not_found
+            - rate_limited
             - internal_error
             - service_unavailable
         retryable:
@@ -1356,7 +1943,10 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     NotFound:
-      description: Resource not found for this owner
+      description: |
+        Resource not found for this principal. Stream and share routes use a
+        uniform `404` for unknown, foreign, pending, declined, revoked, and
+        expired ids (no existence oracle).
       content:
         application/problem+json:
           schema:
@@ -1368,6 +1958,15 @@ components:
                 title: Not found
                 status: 404
                 detail: Device not found
+                code: not_found
+                retryable: false
+            stream_or_share_uniform:
+              summary: Uniform stream/share 404
+              value:
+                type: https://sms-gateway.example/problems/not_found
+                title: Not found
+                status: 404
+                detail: Stream not found
                 code: not_found
                 retryable: false
     Forbidden:
@@ -1385,6 +1984,21 @@ components:
                 detail: Personal access tokens are read-only and cannot call this endpoint
                 code: forbidden
                 retryable: false
+    RateLimited:
+      description: Invite or shared-read rate limit exceeded
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          examples:
+            invite_rate:
+              value:
+                type: https://sms-gateway.example/problems/rate_limited
+                title: Rate limited
+                status: 429
+                detail: Invite rate limit exceeded
+                code: rate_limited
+                retryable: true
     AuthMisconfigured:
       description: OIDC env not configured
       content:
