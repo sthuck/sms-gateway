@@ -309,7 +309,6 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
-
   /v1/messages:
     get:
       operationId: listMessages
@@ -741,7 +740,11 @@ paths:
           a client can poll forever; an empty page means caught up.
           Late-uploaded and reclassified memberships appear after the
           cursor because sequence is allocated when the message joins the
-          stream, not from `received_at`.
+          stream, not from `received_at`. Sequence mode is **append-only**:
+          removals (rule drop, message delete, leave-stream) do not emit a
+          tombstone — consumers should upsert by message `id`, and use a
+          periodic browse or a later tombstone/epoch if they must notice
+          removals.
 
         Cursor payloads differ by mode; using a browse cursor with
         `order=sequence` (or the reverse) returns `400 invalid_request`.
@@ -1386,7 +1389,6 @@ components:
             - and
             - or
 
-
     OwnerDevice:
       type: object
       additionalProperties: false
@@ -1728,9 +1730,10 @@ components:
           description: |
             Commit-ordered per-stream sequence assigned when the message
             joined this stream (STH-80). Stable for resume/poll cursors;
-            re-adds after removal receive a new value. Returned on owned and
-            shared pages (Phase 7 `shared_stream_page` will expose the same
-            column).
+            re-adds after removal receive a new value (same `id`, new seq).
+            Removals are not signaled on the resume stream. Returned on owned
+            and shared pages (Phase 7 `shared_stream_page` will expose the
+            same column).
 
     StreamMessageList:
       type: object
@@ -1897,7 +1900,8 @@ components:
     OwnerAccessTokenCreated:
       type: object
       additionalProperties: false
-      required: [id, name, created_at, last_used_at, expires_at, revoked_at, token]
+      required:
+        [id, name, created_at, last_used_at, expires_at, revoked_at, token]
       properties:
         id:
           type: string
