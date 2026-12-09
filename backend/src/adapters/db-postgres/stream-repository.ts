@@ -33,6 +33,12 @@ type StreamRow = {
   updated_at: Date;
 };
 
+function epochUs(value: string | number | bigint): number {
+  if (typeof value === "bigint") return Number(value);
+  if (typeof value === "number") return value;
+  return Number(value);
+}
+
 function mapRow(row: StreamRow): Stream {
   return {
     id: row.id,
@@ -199,6 +205,7 @@ export class PgStreamRepository implements StreamRepository {
           sender: string;
           body_ciphertext: Buffer;
           received_at: Date;
+          received_at_us: string | number | bigint;
           device_id: string;
           device_msg_id: string;
           sim_slot: number | null;
@@ -211,14 +218,17 @@ export class PgStreamRepository implements StreamRepository {
         const params: unknown[] = [input.streamId, input.limit];
         let cursorClause = "";
         if (input.cursor) {
-          params.push(input.cursor.receivedAt.toISOString(), input.cursor.id);
-          cursorClause = `AND (m.received_at, m.id) < ($3::timestamptz, $4::uuid)`;
+          // Raw column vs epoch+µs (no expression on m.received_at). No stream
+          // membership index currently matches this order; see REVIEW.md.
+          params.push(input.cursor.t, input.cursor.id);
+          cursorClause = `AND (m.received_at, m.id) < ('epoch'::timestamptz + $3::bigint * interval '1 microsecond', $4::uuid)`;
         }
 
         const { rows } = await client.query<MembershipRow>(
-          `SELECT m.id, m.sender, m.body_ciphertext, m.received_at, m.device_id,
-                  m.device_msg_id, m.sim_slot, m.direction, sm.matched_by, sm.confidence,
-                  sm.stream_version
+          `SELECT m.id, m.sender, m.body_ciphertext, m.received_at,
+                  (EXTRACT(EPOCH FROM m.received_at) * 1000000)::bigint AS received_at_us,
+                  m.device_id, m.device_msg_id, m.sim_slot, m.direction, sm.matched_by,
+                  sm.confidence, sm.stream_version
            FROM stream_membership sm
            INNER JOIN messages m ON m.id = sm.message_id
            WHERE sm.stream_id = $1
@@ -233,6 +243,7 @@ export class PgStreamRepository implements StreamRepository {
           sender: row.sender,
           bodyCiphertext: new Uint8Array(row.body_ciphertext),
           receivedAt: row.received_at,
+          receivedAtUs: epochUs(row.received_at_us),
           deviceId: row.device_id,
           deviceMsgId: row.device_msg_id,
           simSlot: row.sim_slot,

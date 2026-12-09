@@ -941,24 +941,29 @@ export class MemoryStreamRepository implements StreamRepository {
 
     let rows = [...(this.memberships.get(input.streamId) ?? [])];
     rows.sort((a, b) => {
-      const t = b.receivedAt.getTime() - a.receivedAt.getTime();
+      const t = b.receivedAtUs - a.receivedAtUs;
       if (t !== 0) return t;
       return b.id < a.id ? -1 : b.id > a.id ? 1 : 0;
     });
     if (input.cursor) {
       rows = rows.filter((r) => {
-        const t = r.receivedAt.getTime() - input.cursor!.receivedAt.getTime();
-        if (t < 0) return true;
-        if (t > 0) return false;
+        if (r.receivedAtUs < input.cursor!.t) return true;
+        if (r.receivedAtUs > input.cursor!.t) return false;
         return r.id < input.cursor!.id;
       });
     }
     return { messages: rows.slice(0, input.limit) };
   }
 
-  seedMembership(streamId: string, row: StreamMessageRecord): void {
+  seedMembership(
+    streamId: string,
+    row: Omit<StreamMessageRecord, "receivedAtUs"> & { receivedAtUs?: number },
+  ): void {
     const list = this.memberships.get(streamId) ?? [];
-    list.push(row);
+    list.push({
+      ...row,
+      receivedAtUs: row.receivedAtUs ?? row.receivedAt.getTime() * 1000,
+    });
     this.memberships.set(streamId, list);
   }
 }

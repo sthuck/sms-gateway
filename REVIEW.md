@@ -300,9 +300,19 @@ Recorded from the Code Reviewer while on the STH-47 keepalive branch. Not fixed 
 
 | Date | Area | Location | Severity | Description | Suggestion |
 | --- | --- | --- | --- | --- | --- |
-| 2026-12-08 | Backend | `drizzle/0000_baseline.sql` ~230 (`idx_devices_owner`) | medium | Devices list keyset is `created_at DESC, id DESC` but the only devices index is `(owner_id)`. Large owners may sort/filter without a matching index. | Add `(owner_id, created_at DESC, id DESC)` (or equivalent) when device counts warrant it. |
-| 2026-12-08 | Backend | `DEFAULT_DEVICE_LIST_LIMIT` | medium | Default device page size dropped from 100 to 50 with cursor pagination. Clients that assumed a single unbounded/100 page may need more round-trips. | Document; raise default only if product wants fewer pages. |
-| 2026-12-08 | Web | `DevicesPage.tsx` Load more (~23) | medium | Append on Load more does not dedupe by device id, so a overlapping page (or a buggy cursor) can show duplicates. | Dedupe by id when appending, or replace from a keyed map. |
+| 2026-12-08 | Backend | `drizzle/0000_baseline.sql` ~230 (`idx_devices_owner`) | minor | Devices list keyset is `created_at DESC, id DESC` but the only devices index is `(owner_id)`. Large owners may sort/filter without a matching index. | Add `(owner_id, created_at DESC, id DESC)` (or equivalent) when device counts warrant it. |
+| 2026-12-08 | Backend | `DEFAULT_DEVICE_LIST_LIMIT` | minor | Default device page size dropped from 100 to 50 with cursor pagination. Clients that assumed a single unbounded/100 page may need more round-trips. | Document; raise default only if product wants fewer pages. |
+| 2026-12-08 | Web | `DevicesPage.tsx` Load more (~23) | minor | Append on Load more does not dedupe by device id, so a overlapping page (or a buggy cursor) can show duplicates. | Dedupe by id when appending, or replace from a keyed map. |
+
+## 2026-12-09 — keyset cursor follow-ups (STH-78 / STH-79) deferred
+
+| Date | Area | Location | Severity | Description | Suggestion |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-09 | Backend | `device-repository.ts:147`, `message-repository.ts:164` | minor | Devices and messages keyset seek compares on `(EXTRACT(EPOCH FROM …) * 1000000)::bigint`, so `idx_messages_owner_received` and similar indexes cannot be used. | Prefer raw-column vs `'epoch'::timestamptz + $n::bigint * interval '1 microsecond'` (as stream listMessages now does); still need a matching index. |
+| 2026-12-09 | Backend | `keyset-cursor.ts:19-20` | minor | Year range is clamped to 1970–2200; a stored row outside that window would 400 when encoded into a next cursor / when a client resumes. | Check whether ingest bounds `received_at`; widen or document if out-of-range rows are possible. |
+| 2026-12-09 | Backend | `owner-api.test.ts` `collect()` (~439, 511) | minor | Pagination test helpers have no iteration cap, so a broken cursor could hang the suite. | Cap the loop (e.g. `ids.length + 2`) and fail closed. |
+| 2026-12-09 | Backend | stream `listMessages` indexes | minor | Stream list filters `sm.stream_id` and orders by `m.received_at DESC, m.id DESC`; `idx_stream_membership_stream` is `(stream_id, created_at DESC)` on membership's own `created_at`, and `idx_messages_owner_received` does not include stream. | Consider denormalized `(stream_id, received_at DESC, message_id DESC)` on `stream_membership`, or document the limitation. |
+| 2026-12-09 | Backend | stream list order vs late membership | minor | Stream messages are ordered by `messages.received_at` (device receive time), not `stream_membership.created_at`. Reclassify / late upload with an older `received_at` can insert a membership behind a cursor the client already passed. | Acceptable for newest-first browse; for incremental consumption, order by membership `created_at` or add a separate "since" mechanism. |
 
 ## 2026-11-19 — PAT expiry / tokens UI (PR #43)
 
