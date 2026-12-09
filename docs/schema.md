@@ -346,7 +346,7 @@ See `docs/design/stream-sharing.md` and `docs/adr/0004-stream-sharing.md`.
 | Function | Use |
 | --- | --- |
 | `app.share_list_incoming(viewer)` | Pending (including past-expiry) and active shares for the viewer; joins streams with `s.owner_id = ss.owner_id`. App maps past-due pending → `expired` on read. |
-| `app.shared_stream_list(viewer)` | Viewer's `active` shares as stream-list entries (id, name, mode, version, backfill_status, timestamps, owner display name/email); joins streams with `s.owner_id = ss.owner_id`. Omits `rules_json` / `ai_prompt`. |
+| `app.shared_stream_list(viewer)` | Viewer's `active` shares as stream-list entries (id, name, mode, version, backfill_status, timestamps, owner display name/email); joins streams with `s.owner_id = ss.owner_id`. Omits `rules_json` / `ai_prompt`. List-streams callers may add `LIMIT`. |
 | `app.share_respond(viewer, share_id, accept)` | Accept or decline a pending, non-expired invite claimed by the viewer. Accept refuses cleanly when another live share already exists for `(stream_id, grantee)`. |
 | `app.share_leave(viewer, share_id)` | Grantee leaves an `active` share. |
 | `app.claim_pending_shares(viewer, account_email)` | At login, bind pending invites whose `invitee_email` matches `lower(account_email)`. Skips invites that would collide with an existing live share for the viewer. No `email_verified` check in v1. |
@@ -397,7 +397,7 @@ Every clamp and cap the backend enforces. Keep this table, the OpenAPI contract 
 
 | Limit                                   | Default / max                                                                                     | Enforced in                                                                                                                             |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/streams` `limit`               | 50 / 100. Applies to **own** streams only; streams shared with the caller are appended unbounded. | `backend/src/application/use-cases/list-streams.ts` (400 outside 1..100)                                                                |
+| `GET /v1/streams` `limit`               | 50 / 200. Applies to the **merged** own+shared list (own first, then shared); each SQL query is also capped at `limit`. | `backend/src/application/use-cases/list-streams.ts` (400 outside 1..200)                                                                |
 | `GET /v1/streams/{id}/messages` `limit` | 50 / 200                                                                                          | `backend/src/application/use-cases/list-stream-messages.ts` (400 outside 1..200; requests `limit + 1` rows for the `next_cursor` probe) |
 | Shared stream page SQL clamp            | 1..201 rows (200 + 1 probe)                                                                       | `app.shared_stream_page` in `backend/drizzle/0011_shared_stream_page_limit.sql` (0006 clamped to 101)                                   |
 | `GET /v1/messages` `limit`              | 50 / 200                                                                                          | `backend/src/application/use-cases/list-messages.ts`                                                                                    |
@@ -446,8 +446,6 @@ The per-stream and pending-per-owner caps are a `COUNT` followed by an `INSERT` 
 | Access header pass-through                     | 8 headers, 2 048 JSON bytes, name 128, value 1 024 | `backend/src/domain/access-headers.ts`                                                   |
 | PAT name / expiry                              | 120 chars / 1..366 days                            | `backend/src/domain/auth/access-token.ts`                                                |
 | Device name                                    | 120 chars                                          | `backend/src/application/use-cases/rename-device.ts`                                     |
-
-Stream list note: the contract describes `limit` 1..100 for `GET /v1/streams`, but the code applies it to the caller's own streams only, so a response can hold more than `limit` items when streams are shared with the caller. Raising the max (and applying `limit` to the merged own+shared list) is tracked in STH-106.
 
 ### MCP (process limits)
 

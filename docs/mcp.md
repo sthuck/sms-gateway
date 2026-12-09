@@ -15,7 +15,7 @@ consent paths on this process — only `/mcp` (plus `/healthz` / `/readyz`).
 
 | Tool | REST backing | Notes |
 | --- | --- | --- |
-| `list_streams` | `GET /v1/streams` | Own streams **and** streams shared with the caller. Shared items omit `rules_json` / `ai_prompt`. Limit `1..100` (no cursor; raising the REST max is STH-106). Shared `name` and `owner.display_name` / `owner.email` are returned under `untrusted_*` wrappers. |
+| `list_streams` | `GET /v1/streams` | Own streams **and** streams shared with the caller. Shared items omit `rules_json` / `ai_prompt`. Limit `1..200` applies to the merged list (own first, then shared; no cursor). Shared `name` and `owner.display_name` / `owner.email` are returned under `untrusted_*` wrappers. |
 | `get_stream_messages` | `GET /v1/streams/{id}/messages` | Owned or `active` shared stream. Passes through `order` / `cursor` / `limit`. Use `order=sequence` for agent resume/poll (STH-80). Limit `1..200`. Bodies → `untrusted_body`; senders → `untrusted_sender`. |
 | `search_stream` | `GET /v1/streams/{id}/messages?q=` | Own streams only (STH-91). Same scan budget as inbox `q` (`q` max 200 chars). **Shared streams** return a tool error (`search_not_supported_for_shared_stream`). |
 

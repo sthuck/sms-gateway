@@ -3,6 +3,7 @@ import {
   GetStream,
   ListStreamMessages,
   ListStreams,
+  MAX_STREAM_LIST_LIMIT,
 } from "../../src/application/use-cases/index.js";
 import type { RateLimitDecision } from "../../src/domain/device/types.js";
 import { ShareError } from "../../src/domain/share/index.js";
@@ -16,6 +17,7 @@ import {
 const OWNER = "00000000-0000-4000-8000-0000000000aa";
 const GRANTEE = "00000000-0000-4000-8000-0000000000bb";
 const STREAM = "00000000-0000-4000-8000-0000000000cc";
+const STREAM_B = "00000000-0000-4000-8000-0000000000c2";
 const MSG = "00000000-0000-4000-8000-0000000000m1";
 const DEVICE = "00000000-0000-4000-8000-0000000000d1";
 
@@ -88,6 +90,79 @@ describe("shared stream list/get/messages use cases (STH-73)", () => {
       code: "not_found",
       status: 404,
     });
+  });
+
+  it("STH-106: limit applies to merged own+shared list (own first) and rejects 201", async () => {
+    const streams = new MemoryStreamRepository();
+    const shares = new MemoryShareRepository();
+    const list = new ListStreams({ streams, shares });
+
+    await expect(list.execute({ ownerId: GRANTEE, limit: 199 })).resolves.toEqual([]);
+    await expect(list.execute({ ownerId: GRANTEE, limit: 200 })).resolves.toEqual([]);
+    await expect(list.execute({ ownerId: GRANTEE, limit: 201 })).rejects.toMatchObject({
+      code: "invalid_request",
+      status: 400,
+      errors: [{ path: "limit" }],
+    });
+    await expect(
+      list.execute({ ownerId: GRANTEE, limit: MAX_STREAM_LIST_LIMIT + 1 }),
+    ).rejects.toMatchObject({ code: "invalid_request", status: 400 });
+
+    const ownOlder = await streams.insert({
+      ownerId: GRANTEE,
+      name: "Own older",
+      mode: "rules",
+      rulesJson: [],
+      aiPrompt: null,
+    });
+    const ownNewer = await streams.insert({
+      ownerId: GRANTEE,
+      name: "Own newer",
+      mode: "rules",
+      rulesJson: [],
+      aiPrompt: null,
+    });
+    ownOlder.createdAt = new Date("2026-01-01T00:00:00.000Z");
+    ownNewer.createdAt = new Date("2026-01-02T00:00:00.000Z");
+
+    for (const [id, name, acceptedAt] of [
+      [STREAM, "Shared older", "2026-01-03T00:00:00.000Z"],
+      [STREAM_B, "Shared newer", "2026-01-04T00:00:00.000Z"],
+    ] as const) {
+      shares.seedStreamMeta(id, {
+        name,
+        ownerDisplayName: "Alice",
+        ownerEmail: "alice@example.com",
+        mode: "rules",
+        version: 1,
+        backfillStatus: "completed",
+        createdAt: new Date(acceptedAt),
+        updatedAt: new Date(acceptedAt),
+      });
+      const inserted = await shares.insert({
+        ownerId: OWNER,
+        streamId: id,
+        inviteeEmail: "kid@example.com",
+        granteeId: GRANTEE,
+      });
+      expect(inserted?.outcome).toBe("created");
+      if (inserted?.outcome === "created") {
+        inserted.share.status = "active";
+        inserted.share.acceptedAt = new Date(acceptedAt);
+      }
+    }
+
+    const capped = await list.execute({ ownerId: GRANTEE, limit: 3 });
+    expect(capped).toHaveLength(3);
+    expect(capped.map((s) => ({ id: s.id, shared: s.shared, name: s.name }))).toEqual([
+      { id: ownNewer.id, shared: false, name: "Own newer" },
+      { id: ownOlder.id, shared: false, name: "Own older" },
+      { id: STREAM_B, shared: true, name: "Shared newer" },
+    ]);
+
+    const onlyOwn = await list.execute({ ownerId: GRANTEE, limit: 2 });
+    expect(onlyOwn.map((s) => s.id)).toEqual([ownNewer.id, ownOlder.id]);
+    expect(onlyOwn.every((s) => s.shared === false)).toBe(true);
   });
 
   it("reads shared messages with owner DEK context and rate-limits", async () => {

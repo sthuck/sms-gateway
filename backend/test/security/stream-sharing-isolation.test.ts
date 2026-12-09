@@ -1594,6 +1594,66 @@ describe.skipIf(!migratorOk)("stream sharing tenant-isolation (STH-74)", () => {
     });
   });
 
+  describe("STH-106 merged stream list limit", () => {
+    it("own+shared response length equals limit with own-first order", async () => {
+      const ownIds: string[] = [];
+      for (const [name, createdAt] of [
+        ["Bob own older", "2026-01-01T00:00:00.000Z"],
+        ["Bob own newer", "2026-01-02T00:00:00.000Z"],
+      ] as const) {
+        const created = await app.inject({
+          method: "POST",
+          url: "/v1/streams",
+          headers: await headersFor(bob),
+          payload: {
+            name,
+            mode: "rules",
+            rules_json: [{ type: "body_keyword", match: "any", keywords: ["X"] }],
+          },
+        });
+        expect(created.statusCode).toBe(201);
+        const id = (created.json() as { id: string }).id;
+        ownIds.push(id);
+        await admin.query(`UPDATE streams SET created_at = $2::timestamptz WHERE id = $1`, [
+          id,
+          createdAt,
+        ]);
+      }
+      const [ownOlderId, ownNewerId] = ownIds;
+
+      const limited = await app.inject({
+        method: "GET",
+        url: "/v1/streams?limit=2",
+        headers: await headersFor(bob),
+      });
+      expect(limited.statusCode).toBe(200);
+      const limitedBody = limited.json() as {
+        streams: Array<{ id: string; shared: boolean; name: string }>;
+        limit: number;
+      };
+      expect(limitedBody.limit).toBe(2);
+      expect(limitedBody.streams).toHaveLength(2);
+      expect(limitedBody.streams.map((s) => ({ id: s.id, shared: s.shared }))).toEqual([
+        { id: ownNewerId, shared: false },
+        { id: ownOlderId, shared: false },
+      ]);
+
+      const wider = await app.inject({
+        method: "GET",
+        url: "/v1/streams?limit=3",
+        headers: await headersFor(bob),
+      });
+      expect(wider.statusCode).toBe(200);
+      const widerBody = wider.json() as {
+        streams: Array<{ id: string; shared: boolean }>;
+      };
+      expect(widerBody.streams).toHaveLength(3);
+      expect(widerBody.streams[0]).toMatchObject({ id: ownNewerId, shared: false });
+      expect(widerBody.streams[1]).toMatchObject({ id: ownOlderId, shared: false });
+      expect(widerBody.streams[2]).toMatchObject({ id: streamA, shared: true });
+    });
+  });
+
   describe("SECURITY DEFINER function isolation (DB)", () => {
     it("share_list_incoming / shared_stream_list / page / respond / leave / claim honor viewer", async () => {
       const incomingBob = await shares.listIncoming({ viewerId: bob.id });

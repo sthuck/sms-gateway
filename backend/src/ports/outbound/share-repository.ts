@@ -103,7 +103,11 @@ export type ShareRepository = {
   ): Promise<"revoked" | "already_ended" | "missing">;
 
   listIncoming(input: ListIncomingSharesInput): Promise<IncomingShare[]>;
-  listSharedStreams(viewerId: string): Promise<SharedStreamListEntry[]>;
+  /**
+   * Active shares visible to the viewer. When `limit` is set, at most that many
+   * rows are returned (SQL LIMIT); callers that only need existence omit it.
+   */
+  listSharedStreams(viewerId: string, limit?: number): Promise<SharedStreamListEntry[]>;
   /**
    * Accept or decline a pending, non-expired invite claimed by the viewer.
    * Writes `share.accept` / `share.decline` into the share owner's audit_log

@@ -51,6 +51,7 @@ const SECRET_BODY = "OTP-SECRET-BODY-sth94-never-log";
 const FOREIGN_STREAM_ID = "018f3c2a-9b4d-7e21-a456-426614174099";
 const CF_ACCESS_CLIENT_ID = "cf-access-client-id-sth94-value";
 const CF_ACCESS_CLIENT_SECRET = "cf-access-client-secret-sth94-value";
+const CF_ACCESS_JWT_ASSERTION = "cf-access-jwt-assertion-sth94-value";
 
 type LogCapture = { lines: string[]; write(chunk: string): void };
 
@@ -345,8 +346,11 @@ describe.skipIf(!migratorOk)("MCP PAT conformance (STH-94)", () => {
     expect(blob).not.toMatch(/smsg_pat_[0-9a-f-]{36}_/i);
     expect(blob).not.toContain(CF_ACCESS_CLIENT_SECRET);
     expect(blob).not.toContain(CF_ACCESS_CLIENT_ID);
+    expect(blob).not.toContain(CF_ACCESS_JWT_ASSERTION);
     expect(blob).not.toMatch(/CF-Access-Client-Secret/i);
     expect(blob).not.toMatch(/CF-Access-Client-Id/i);
+    expect(blob).not.toMatch(/CF-Access-Jwt-Assertion/i);
+    expect(blob).not.toMatch(/cf-access-jwt-assertion/i);
     expect(blob).not.toMatch(/Authorization\s*:/i);
   }
 
@@ -703,6 +707,11 @@ describe.skipIf(!migratorOk)("MCP PAT conformance (STH-94)", () => {
     apiLog.lines.length = 0;
     mcpLog.lines.length = 0;
     const pats = [alicePat.secret, bobPat.secret, aliceRevokePat.secret, aliceExpirePat.secret];
+    const cfHeaders = {
+      "cf-access-client-id": CF_ACCESS_CLIENT_ID,
+      "cf-access-client-secret": CF_ACCESS_CLIENT_SECRET,
+      "cf-access-jwt-assertion": CF_ACCESS_JWT_ASSERTION,
+    };
 
     const capture: CapturedFetch = {};
     await callTool(
@@ -710,10 +719,7 @@ describe.skipIf(!migratorOk)("MCP PAT conformance (STH-94)", () => {
       "list_streams",
       { limit: 10 },
       {
-        extraHeaders: {
-          "cf-access-client-id": CF_ACCESS_CLIENT_ID,
-          "cf-access-client-secret": CF_ACCESS_CLIENT_SECRET,
-        },
+        extraHeaders: cfHeaders,
         capture,
       },
     );
@@ -726,10 +732,7 @@ describe.skipIf(!migratorOk)("MCP PAT conformance (STH-94)", () => {
         method: "tools/list",
         params: {},
       },
-      {
-        "cf-access-client-id": CF_ACCESS_CLIENT_ID,
-        "cf-access-client-secret": CF_ACCESS_CLIENT_SECRET,
-      },
+      cfHeaders,
     );
     const malformed = await postMcpRaw(
       "Bearer not-a-pat",
@@ -739,10 +742,7 @@ describe.skipIf(!migratorOk)("MCP PAT conformance (STH-94)", () => {
         method: "tools/list",
         params: {},
       },
-      {
-        "cf-access-client-id": CF_ACCESS_CLIENT_ID,
-        "cf-access-client-secret": CF_ACCESS_CLIENT_SECRET,
-      },
+      cfHeaders,
     );
     const expired = await postMcpRaw(
       `Bearer ${aliceExpirePat.secret}`,
@@ -752,10 +752,7 @@ describe.skipIf(!migratorOk)("MCP PAT conformance (STH-94)", () => {
         method: "tools/list",
         params: {},
       },
-      {
-        "cf-access-client-id": CF_ACCESS_CLIENT_ID,
-        "cf-access-client-secret": CF_ACCESS_CLIENT_SECRET,
-      },
+      cfHeaders,
     );
     const foreign = await callTool(bobPat.secret, "get_stream_messages", {
       stream_id: streamOwnA,
@@ -763,6 +760,7 @@ describe.skipIf(!migratorOk)("MCP PAT conformance (STH-94)", () => {
     });
 
     const logBlob = [...apiLog.lines, ...mcpLog.lines].join("");
+    expect(logBlob.length).toBeGreaterThan(0);
     assertNoSecretsInBlob(logBlob, pats);
 
     for (const body of [

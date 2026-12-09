@@ -657,6 +657,31 @@ describe("MCP stream tools (STH-34)", () => {
     });
     expect(msgOver.status).toBeLessThan(500);
   });
+
+  it("STH-106: list_streams schema accepts 199/200 and rejects 201", async () => {
+    expect(MAX_STREAM_LIST_LIMIT).toBe(200);
+    for (const limit of [199, 200]) {
+      const ok = await callTool("list_streams", { limit });
+      expect(ok.isError, `limit=${limit}`).not.toBe(true);
+      expect((ok.parsed as { streams: unknown[] }).streams.length).toBeLessThanOrEqual(limit);
+    }
+    const over = await postMcp({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: {
+        name: "list_streams",
+        arguments: { limit: 201 },
+      },
+    });
+    expect(over.status).toBeLessThan(500);
+    const result = parseToolResult(over.json);
+    if (result.isError) {
+      expect(result.text).toMatch(/limit/i);
+    } else {
+      expect((over.json as { error?: { message?: string } }).error?.message).toBeTruthy();
+    }
+  });
 });
 
 describe("GatewayApiClient path UUID guard", () => {
@@ -771,7 +796,7 @@ describe("tool error mapping helpers", () => {
     ]);
   });
 
-  it("wrapUntrustedStreamList fails closed when shared is missing", () => {
+  it("wrapUntrustedStreamList fails closed when shared is missing without inventing shared:true", () => {
     const wrapped = wrapUntrustedStreamList({
       streams: [
         {
@@ -784,7 +809,6 @@ describe("tool error mapping helpers", () => {
     expect(wrapped.streams).toEqual([
       {
         id: "3",
-        shared: true,
         untrusted_name: { notice: UNTRUSTED_FIELD_NOTICE, text: "Ambiguous" },
         owner: {
           untrusted_display_name: { notice: UNTRUSTED_FIELD_NOTICE, text: "Eve" },
@@ -792,5 +816,6 @@ describe("tool error mapping helpers", () => {
         },
       },
     ]);
+    expect((wrapped.streams as Array<Record<string, unknown>>)[0]).not.toHaveProperty("shared");
   });
 });

@@ -1244,9 +1244,9 @@ export class MemoryShareRepository implements ShareRepository {
       .sort((a, b) => b.invitedAt.getTime() - a.invitedAt.getTime());
   }
 
-  async listSharedStreams(viewerId: string): Promise<SharedStreamListEntry[]> {
+  async listSharedStreams(viewerId: string, limit?: number): Promise<SharedStreamListEntry[]> {
     maybeFault(this.fault, "memory shared stream list failed");
-    return [...this.shares.values()]
+    const rows = [...this.shares.values()]
       .filter((s) => s.granteeId === viewerId && s.status === "active")
       .map((s) => {
         const meta = this.streamMeta.get(s.streamId);
@@ -1264,7 +1264,14 @@ export class MemoryShareRepository implements ShareRepository {
           shareId: s.id,
           acceptedAt: s.acceptedAt,
         };
+      })
+      .sort((a, b) => {
+        const aAt = a.acceptedAt?.getTime() ?? 0;
+        const bAt = b.acceptedAt?.getTime() ?? 0;
+        if (bAt !== aAt) return bAt - aAt;
+        return b.shareId < a.shareId ? -1 : b.shareId > a.shareId ? 1 : 0;
       });
+    return limit === undefined ? rows : rows.slice(0, limit);
   }
 
   async respond(input: {

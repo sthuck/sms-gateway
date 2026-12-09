@@ -458,9 +458,16 @@ export class PgShareRepository implements ShareRepository {
     })();
   }
 
-  listSharedStreams(viewerId: string): Promise<SharedStreamListEntry[]> {
+  listSharedStreams(viewerId: string, limit?: number): Promise<SharedStreamListEntry[]> {
     return (async () => {
       try {
+        if (limit !== undefined) {
+          const { rows } = await this.pool.query<SharedStreamRow>(
+            `SELECT * FROM app.shared_stream_list($1) LIMIT $2`,
+            [viewerId, limit],
+          );
+          return rows.map(mapSharedStream);
+        }
         const { rows } = await this.pool.query<SharedStreamRow>(
           `SELECT * FROM app.shared_stream_list($1)`,
           [viewerId],
