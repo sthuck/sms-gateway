@@ -1,5 +1,10 @@
 import type { Pool, PoolClient } from "pg";
-import { effectiveShareStatus, ShareError } from "../../domain/share/index.js";
+import {
+  effectiveShareStatus,
+  MAX_PENDING_SHARES_PER_OWNER,
+  MAX_SHARES_PER_STREAM,
+  ShareError,
+} from "../../domain/share/index.js";
 import type {
   IncomingShare,
   SharedStreamListEntry,
@@ -247,6 +252,30 @@ export class PgShareRepository implements ShareRepository {
           ) {
             // STH-84: never return the existing row (enumeration oracle).
             return { outcome: "existing" };
+          }
+
+          const liveCount = await client.query<{ n: string }>(
+            `SELECT COUNT(*)::text AS n
+             FROM stream_shares
+             WHERE stream_id = $1
+               AND (
+                 status = 'active'
+                 OR (status = 'pending' AND expires_at > now())
+               )`,
+            [input.streamId],
+          );
+          if (Number(liveCount.rows[0]?.n ?? 0) >= MAX_SHARES_PER_STREAM) {
+            return { outcome: "limit_exceeded", limit: "per_stream" };
+          }
+
+          const pendingCount = await client.query<{ n: string }>(
+            `SELECT COUNT(*)::text AS n
+             FROM stream_shares
+             WHERE status = 'pending'
+               AND expires_at > now()`,
+          );
+          if (Number(pendingCount.rows[0]?.n ?? 0) >= MAX_PENDING_SHARES_PER_OWNER) {
+            return { outcome: "limit_exceeded", limit: "pending_owner" };
           }
 
           const params: unknown[] = [input.streamId, email, granteeId];

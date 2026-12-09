@@ -3,15 +3,24 @@ import {
   CreateStream,
   DeleteStream,
   GetStream,
+  InviteStreamShare,
   ListStreamMessages,
+  ListStreamShares,
   ListStreams,
   PreviewStream,
+  RevokeStreamShare,
   UpdateStream,
 } from "../application/use-cases/index.js";
 import type { StreamUseCases } from "../adapters/http-fastify/stream-plugin.js";
 import { IdentityBodyCodec } from "../adapters/body-codec/index.js";
-import { PgMessageRepository } from "../adapters/db-postgres/message-repository.js";
-import { PgStreamRepository } from "../adapters/db-postgres/stream-repository.js";
+import {
+  PgAuditRepository,
+  PgMessageRepository,
+  PgShareInviteRateLimiter,
+  PgShareRepository,
+  PgStreamRepository,
+  PgUserRepository,
+} from "../adapters/db-postgres/index.js";
 import { Re2SafeRegexCompiler } from "../adapters/re2/index.js";
 import type { BodyCodec } from "../ports/outbound/body-codec.js";
 import type { QueuePublisher } from "../ports/outbound/queue-publisher.js";
@@ -37,6 +46,10 @@ export function buildStreamStack(options: BuildStreamStackOptions): StreamStack 
 
   const streams = new PgStreamRepository(pool, queuePublisher);
   const messages = new PgMessageRepository(pool, queuePublisher);
+  const shares = new PgShareRepository(pool);
+  const users = new PgUserRepository(pool);
+  const audit = new PgAuditRepository(pool);
+  const shareInviteRateLimiter = new PgShareInviteRateLimiter(pool);
   const regex = options.regex ?? new Re2SafeRegexCompiler();
   const bodyCodec = options.bodyCodec ?? new IdentityBodyCodec();
   return {
@@ -48,6 +61,14 @@ export function buildStreamStack(options: BuildStreamStackOptions): StreamStack 
       deleteStream: new DeleteStream({ streams }),
       previewStream: new PreviewStream({ messages, bodyCodec, regex }),
       listStreamMessages: new ListStreamMessages({ streams, bodyCodec }),
+      inviteStreamShare: new InviteStreamShare({
+        shares,
+        users,
+        audit,
+        rateLimiter: shareInviteRateLimiter,
+      }),
+      listStreamShares: new ListStreamShares({ shares }),
+      revokeStreamShare: new RevokeStreamShare({ shares, audit }),
     },
   };
 }

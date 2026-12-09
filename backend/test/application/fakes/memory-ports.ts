@@ -57,7 +57,11 @@ import type {
   SharedStreamPageInput,
   SharedStreamPageResult,
 } from "../../../src/ports/outbound/share-repository.js";
-import { ShareError } from "../../../src/domain/share/errors.js";
+import {
+  MAX_PENDING_SHARES_PER_OWNER,
+  MAX_SHARES_PER_STREAM,
+  ShareError,
+} from "../../../src/domain/share/index.js";
 import type {
   IncomingShare,
   SharedStreamListEntry,
@@ -194,8 +198,9 @@ export class MemoryUserRepository implements UserRepository {
 
   async findByEmail(email: string): Promise<UserByEmail | null> {
     maybeFault(this.fault, "memory user findByEmail failed");
+    const needle = email.trim().toLowerCase();
     for (const user of this.users.values()) {
-      if (user.email === email) {
+      if (user.email.trim().toLowerCase() === needle) {
         return { ownerId: user.id, email: user.email, mfaEnrolled: user.mfaEnrolled };
       }
     }
@@ -1093,6 +1098,23 @@ export class MemoryShareRepository implements ShareRepository {
       return false;
     });
     if (existing) return { outcome: "existing" };
+
+    const liveForStream = [...this.shares.values()].filter((s) => {
+      if (s.streamId !== input.streamId) return false;
+      if (s.status === "active") return true;
+      return s.status === "pending" && s.expiresAt.getTime() > now;
+    }).length;
+    if (liveForStream >= MAX_SHARES_PER_STREAM) {
+      return { outcome: "limit_exceeded", limit: "per_stream" };
+    }
+
+    const pendingForOwner = [...this.shares.values()].filter(
+      (s) => s.ownerId === input.ownerId && s.status === "pending" && s.expiresAt.getTime() > now,
+    ).length;
+    if (pendingForOwner >= MAX_PENDING_SHARES_PER_OWNER) {
+      return { outcome: "limit_exceeded", limit: "pending_owner" };
+    }
+
     this.n += 1;
     const createdAt = new Date();
     const share: StreamShare = {
@@ -1227,6 +1249,14 @@ export class MemoryShareRepository implements ShareRepository {
     maybeFault(this.fault, "memory claim pending shares failed");
     const email = input.accountEmail.trim().toLowerCase();
     const now = Date.now();
+    for (const share of this.shares.values()) {
+      if (share.granteeId !== input.viewerId) continue;
+      if (share.status !== "pending") continue;
+      if (share.expiresAt.getTime() > now) continue;
+      share.status = "revoked";
+      share.endedAt = new Date();
+      share.endedBy = input.viewerId;
+    }
     const claimed: Array<{ shareId: string; streamId: string }> = [];
     for (const share of this.shares.values()) {
       if (share.status !== "pending") continue;

@@ -17,15 +17,19 @@ export type InsertStreamShareInput = {
 };
 
 /**
- * Owner invite result (STH-84).
- * - `created`: new pending row; safe to map to the 201 body.
+ * Owner invite result (STH-84 / STH-70).
+ * - `created`: new pending row. HTTP builds a uniform 201 from the request only
+ *   (never echo the stored id / status / email).
  * - `existing`: a live share already covers this stream/email or grantee — do
- *   **not** expose that row. HTTP builds a uniform 201 from the request only
- *   (requested email, `pending`, normal expiry; any id must be synthetic).
+ *   **not** expose that row. Same uniform 201 as `created`.
+ * - `limit_exceeded`: live-share or pending-owner cap hit (caller → 429).
  * - `null`: stream missing under the owner (caller → 404).
  */
 export type InsertStreamShareResult =
-  { outcome: "created"; share: StreamShare } | { outcome: "existing" } | null;
+  | { outcome: "created"; share: StreamShare }
+  | { outcome: "existing" }
+  | { outcome: "limit_exceeded"; limit: "per_stream" | "pending_owner" }
+  | null;
 
 export type ListIncomingSharesInput = {
   viewerId: string;

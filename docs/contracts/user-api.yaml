@@ -32,7 +32,7 @@ info:
     yet implemented. `x-planned-pat: STH-NN` marks a documented `bearerAuth`
     alternative that is not live yet (session/JWT still work). Contract
     tests skip those until the named ticket lands.
-  version: 0.10.0
+  version: 0.11.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -855,7 +855,6 @@ paths:
     get:
       operationId: listStreamShares
       tags: [Shares]
-      x-planned: STH-70
       summary: List shares for a stream the caller owns
       description: |
         Returns pending, active, declined, revoked, and expired (on-read) shares
@@ -901,16 +900,18 @@ paths:
     post:
       operationId: createStreamShare
       tags: [Shares]
-      x-planned: STH-70
       summary: Invite a grantee to a stream by email
       description: |
         Creates a `pending` share with a 14-day expiry. The response is
         identical whether or not an account already exists for the email
         (uniform `201`) so invites cannot be used as an account-enumeration
-        oracle. Self-invite is rejected (`400`). Caps: 10 shares per stream
-        (pending + active), 25 pending per owner, 20 invites/hour. Session or
-        OIDC JWT only (CSRF on this write); PATs receive `403`. Audit:
-        `share.invite`. No outbound email is sent in v1.
+        oracle. The 201 body is built from the request only (lowercased email,
+        `pending`, computed timestamps) and **omits `id`** so a fresh create
+        cannot be distinguished from a duplicate live share. Self-invite is
+        rejected (`400`). Caps: 10 shares per stream (pending + active), 25
+        pending per owner, 20 invites/hour. Session or OIDC JWT only (CSRF on
+        this write); PATs receive `403`. Audit: `share.invite`. No outbound
+        email is sent in v1.
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -934,17 +935,17 @@ paths:
       responses:
         "201":
           description: |
-            Invite created. Always `pending`, whether or not the invitee
-            already has an account.
+            Invite created or an equivalent live share already covered this
+            stream/email/grantee. Always `pending` and identical either way;
+            `id` is omitted so the stored row cannot leak.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/StreamShare"
+                $ref: "#/components/schemas/CreatedStreamShare"
               examples:
                 pending_uniform:
                   summary: Uniform 201 for existing or unknown invitee
                   value:
-                    id: 018f3c2a-9b4d-7e21-a456-426614174031
                     stream_id: 018f3c2a-9b4d-7e21-a456-426614174001
                     invitee_email: kid@example.com
                     status: pending
@@ -968,7 +969,6 @@ paths:
     delete:
       operationId: revokeStreamShare
       tags: [Shares]
-      x-planned: STH-70
       summary: Cancel a pending invite or revoke an active share
       description: |
         Idempotent: a share that is already declined/revoked/ended still
@@ -1793,6 +1793,49 @@ components:
           format: email
         status:
           $ref: "#/components/schemas/ShareStatus"
+        invited_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        accepted_at:
+          type: [string, "null"]
+          format: date-time
+        ended_at:
+          type: [string, "null"]
+          format: date-time
+        last_read_at:
+          type: [string, "null"]
+          format: date-time
+
+    CreatedStreamShare:
+      type: object
+      additionalProperties: false
+      description: |
+        Uniform POST invite response (STH-70 / STH-84). Built from the request
+        and computed timestamps only. Omits `id` so a fresh create cannot be
+        told apart from a duplicate live share (and so a real share id never
+        leaks on the create path).
+      required:
+        - stream_id
+        - invitee_email
+        - status
+        - invited_at
+        - expires_at
+        - accepted_at
+        - ended_at
+        - last_read_at
+      properties:
+        stream_id:
+          type: string
+          format: uuid
+        invitee_email:
+          type: string
+          format: email
+        status:
+          type: string
+          enum: [pending]
         invited_at:
           type: string
           format: date-time

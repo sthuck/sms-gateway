@@ -231,6 +231,11 @@ export type StreamShare = {
   last_read_at: string | null;
 };
 
+/** Uniform POST /shares 201 body — omits `id` (STH-70). */
+export type CreatedStreamShare = Omit<StreamShare, "id" | "status"> & {
+  status: "pending";
+};
+
 export type StreamShareList = {
   shares: StreamShare[];
 };

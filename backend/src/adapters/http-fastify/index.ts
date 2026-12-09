@@ -30,6 +30,7 @@ export { pairingCodeRoutes } from "./pairing-code-routes.js";
 export {
   streamPlugin,
   mapStreamError,
+  mapShareError,
   type StreamPluginOptions,
   type StreamUseCases,
 } from "./stream-plugin.js";

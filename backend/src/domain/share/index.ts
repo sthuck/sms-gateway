@@ -9,6 +9,16 @@ export type {
   StreamShare,
 } from "./types.js";
 export { ShareError, type ShareErrorCode } from "./errors.js";
+export {
+  SHARE_INVITE_TTL_MS,
+  MAX_SHARES_PER_STREAM,
+  MAX_PENDING_SHARES_PER_OWNER,
+  SHARE_INVITES_PER_HOUR,
+  SHARE_INVITE_WINDOW_SEC,
+  normalizeInviteEmail,
+  buildUniformInviteBody,
+  type UniformInviteBody,
+} from "./invite.js";
 
 /** Map a stored pending row past expires_at to the on-read `expired` status. */
 export function effectiveShareStatus(

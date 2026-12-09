@@ -542,15 +542,44 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
     expect(after.messages).toBeNull();
   });
 
-  /** Uniform 201 body from the request only (STH-84); never from an existing row. */
-  function uniformInviteBody(input: { streamId: string; inviteeEmail: string; expiresAt?: Date }) {
-    return {
-      invitee_email: input.inviteeEmail.trim().toLowerCase(),
-      status: "pending" as const,
-      stream_id: input.streamId,
-      expires_at_ms: (input.expiresAt ?? new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)).getTime(),
-    };
-  }
+  it("STH-70: claim binds unbound invite when an expired bound pending occupies the grantee index", async () => {
+    await clearLiveShares(streamId, granteeId);
+    const e1 = "expired-bound@example.com";
+    const e2 = "fresh-unbound@example.com";
+    await admin.query(`UPDATE users SET email = $1 WHERE id = $2`, [e2, granteeId]);
+
+    const expiredBound = await insertShare({
+      status: "pending",
+      granteeId,
+      inviteeEmail: e1,
+      expiresAt: new Date(Date.now() - 60_000),
+    });
+    const unbound = (
+      await admin.query<{ id: string }>(
+        `INSERT INTO stream_shares (
+           owner_id, stream_id, invitee_email, grantee_id, status, expires_at
+         ) VALUES ($1, $2, $3, NULL, 'pending', now() + interval '7 days')
+         RETURNING id`,
+        [ownerId, streamId, e2],
+      )
+    ).rows[0]!.id;
+
+    const claimed = await shares.claimPending({ viewerId: granteeId, accountEmail: e2 });
+    expect(claimed.map((c) => c.shareId)).toContain(unbound);
+
+    const { rows: bound } = await admin.query<{ grantee_id: string | null; status: string }>(
+      `SELECT grantee_id, status FROM stream_shares WHERE id = $1`,
+      [unbound],
+    );
+    expect(bound[0]?.grantee_id).toBe(granteeId);
+    expect(bound[0]?.status).toBe("pending");
+
+    const { rows: retired } = await admin.query<{ status: string }>(
+      `SELECT status FROM stream_shares WHERE id = $1`,
+      [expiredBound],
+    );
+    expect(retired[0]?.status).toBe("revoked");
+  });
 
   it("STH-83/84: two emails for one grantee → one live share; duplicate invite hides the row", async () => {
     await admin.query(
@@ -664,7 +693,7 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
     expect(page.messages).toBeNull();
   });
 
-  it("STH-84: duplicate invite and fresh invite synthesize identical 201 fields", async () => {
+  it("STH-84: duplicate invite returns existing without row data (HTTP proves uniform 201)", async () => {
     await clearLiveShares(streamId, granteeId);
     const unknownEmail = "brand-new-unknown@example.com";
     const knownEmail = "known-dup@example.com";
@@ -691,38 +720,16 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
       accept: true,
     });
 
-    const dupInput = {
+    const dup = await shares.insert({
       ownerId,
       streamId,
       inviteeEmail: "Other.Address@Example.com",
       granteeId,
-    };
-    const dup = await shares.insert(dupInput);
+    });
+    // Port contract only: no stored row leaks. Byte-identical 201 is covered by
+    // backend/test/auth/stream-shares-api.test.ts (uniform invite bodies).
     expect(dup).toEqual({ outcome: "existing" });
-
-    // HTTP builds 201 from the request for `existing`; compare to a fresh create's
-    // public fields (email, status, stream) — never the stored active/E1 row.
-    const fromExisting = uniformInviteBody({
-      streamId: dupInput.streamId,
-      inviteeEmail: dupInput.inviteeEmail,
-    });
-    const fromFresh = {
-      invitee_email: fresh.share.inviteeEmail,
-      status: fresh.share.status,
-      stream_id: fresh.share.streamId,
-    };
-    expect(fromExisting.invitee_email).toBe("other.address@example.com");
-    expect(fromExisting.status).toBe("pending");
-    expect(fromExisting.stream_id).toBe(streamId);
-    expect(fromFresh.status).toBe("pending");
-    expect(fromExisting.status).toBe(fromFresh.status);
-    expect(dup).not.toMatchObject({
-      share: expect.objectContaining({
-        id: firstKnown.share.id,
-        status: "active",
-        inviteeEmail: knownEmail,
-      }),
-    });
+    expect(dup).not.toHaveProperty("share");
     expect(JSON.stringify(dup)).not.toContain(firstKnown.share.id);
     expect(JSON.stringify(dup)).not.toContain(knownEmail);
   });
