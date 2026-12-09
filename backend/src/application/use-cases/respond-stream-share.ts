@@ -1,9 +1,7 @@
 import { ShareError } from "../../domain/share/index.js";
 import type { IncomingShare } from "../../domain/share/types.js";
 import { InfrastructureError, isInfrastructureError } from "../../domain/errors.js";
-import type { AuditRepository } from "../../ports/outbound/audit-repository.js";
 import type { ShareRepository } from "../../ports/outbound/share-repository.js";
-import type { UserRepository } from "../../ports/outbound/user-repository.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -16,12 +14,11 @@ export type RespondStreamShareInput = {
 
 export type RespondStreamShareDeps = {
   shares: ShareRepository;
-  users: UserRepository;
-  audit: AuditRepository;
 };
 
 /**
- * Accept or decline a pending invite claimed by the viewer (STH-71).
+ * Accept or decline a pending invite claimed by the viewer (STH-71 / STH-101).
+ * Audit is written inside `app.share_respond` against the share's owner_id.
  * Expired, foreign, already-answered, and unknown ids → uniform ShareError 404.
  */
 export class RespondStreamShare {
@@ -35,9 +32,8 @@ export class RespondStreamShare {
     try {
       const incoming = await this.deps.shares.listIncoming({ viewerId: input.viewerId });
       const before = incoming.find((row) => row.shareId === input.shareId);
-      // Expired pending rows appear in the list with status `expired` but cannot
-      // be answered — same 404 as foreign / unknown.
-      if (!before || before.status !== "pending") {
+      // Include expired pending so the DB expiry guard is exercised (STH-101).
+      if (!before) {
         throw new ShareError("not_found", 404, "Share not found");
       }
 
@@ -45,21 +41,10 @@ export class RespondStreamShare {
         viewerId: input.viewerId,
         shareId: input.shareId,
         accept: input.accept,
+        ip: input.clientIp ?? null,
       });
       if (!result) {
         throw new ShareError("not_found", 404, "Share not found");
-      }
-
-      const owner = await this.deps.users.findByEmail(before.ownerEmail);
-      if (owner) {
-        await this.deps.audit.append({
-          ownerId: owner.ownerId,
-          actorType: "user",
-          actorId: input.viewerId,
-          action: input.accept ? "share.accept" : "share.decline",
-          streamId: result.streamId,
-          ip: input.clientIp ?? null,
-        });
       }
 
       return {

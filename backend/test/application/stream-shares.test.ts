@@ -8,6 +8,7 @@ import {
   RevokeStreamShare,
 } from "../../src/application/use-cases/index.js";
 import type { RateLimitDecision } from "../../src/domain/device/types.js";
+import { InfrastructureError } from "../../src/domain/errors.js";
 import { ShareError } from "../../src/domain/share/index.js";
 import type { AuditRepository } from "../../src/ports/outbound/audit-repository.js";
 import type { ShareInviteRateLimiter } from "../../src/ports/outbound/share-invite-rate-limiter.js";
@@ -93,8 +94,8 @@ function stack() {
     list: new ListStreamShares({ shares }),
     revoke: new RevokeStreamShare({ shares, audit }),
     listIncoming: new ListIncomingShares({ shares }),
-    respond: new RespondStreamShare({ shares, users, audit }),
-    leave: new LeaveStreamShare({ shares, users, audit }),
+    respond: new RespondStreamShare({ shares }),
+    leave: new LeaveStreamShare({ shares }),
   };
 }
 
@@ -229,9 +230,46 @@ describe("stream share grantee use cases (STH-71)", () => {
     });
     expect(accepted.status).toBe("active");
     expect(accepted.acceptedAt).toBeTruthy();
-    expect(s.audit.rows.filter((r) => r.action === "share.accept")).toEqual([
+    expect(s.shares.transitionAudits.filter((r) => r.action === "share.accept")).toEqual([
       expect.objectContaining({ ownerId: OWNER, actorId: GRANTEE, streamId: STREAM }),
     ]);
+  });
+
+  it("audits against share.ownerId even when another account shares the owner email (STH-101)", async () => {
+    const s = stack();
+    // Second account with the same email as the real owner (non-unique users.email).
+    void s.users.create({
+      ownerId: "00000000-0000-4000-8000-0000000000ee",
+      email: "alice@example.com",
+      mfaEnrolled: true,
+      lastAuthMethod: "pwd",
+      displayName: "Alice Twin",
+    });
+    await s.invite.execute({ ownerId: OWNER, streamId: STREAM, email: "kid@example.com" });
+    const [share] = await s.list.execute({ ownerId: OWNER, streamId: STREAM });
+
+    await s.respond.execute({ viewerId: GRANTEE, shareId: share!.id, accept: true });
+    await s.leave.execute({ viewerId: GRANTEE, shareId: share!.id });
+
+    expect(s.shares.transitionAudits.map((r) => r.ownerId)).toEqual([OWNER, OWNER]);
+    expect(
+      s.shares.transitionAudits.every((r) => r.ownerId !== "00000000-0000-4000-8000-0000000000ee"),
+    ).toBe(true);
+  });
+
+  it("audit failure rolls back the state change (STH-101)", async () => {
+    const s = stack();
+    await s.invite.execute({ ownerId: OWNER, streamId: STREAM, email: "kid@example.com" });
+    const [share] = await s.list.execute({ ownerId: OWNER, streamId: STREAM });
+    s.shares.faultAfterTransition = true;
+
+    await expect(
+      s.respond.execute({ viewerId: GRANTEE, shareId: share!.id, accept: true }),
+    ).rejects.toBeInstanceOf(InfrastructureError);
+
+    const after = await s.list.execute({ ownerId: OWNER, streamId: STREAM });
+    expect(after[0]?.status).toBe("pending");
+    expect(s.shares.transitionAudits).toHaveLength(0);
   });
 
   it("claims unbound invite on login email match; accept still required", async () => {
@@ -262,7 +300,7 @@ describe("stream share grantee use cases (STH-71)", () => {
     expect(accepted.status).toBe("active");
   });
 
-  it("expired invite cannot be accepted (uniform 404)", async () => {
+  it("expired invite cannot be accepted (uniform 404; hits respond expiry guard)", async () => {
     const s = stack();
     await s.invite.execute({
       ownerId: OWNER,
@@ -270,13 +308,15 @@ describe("stream share grantee use cases (STH-71)", () => {
       email: "kid@example.com",
       now: new Date(Date.now() - 15 * 24 * 60 * 60 * 1000),
     });
-    // Force expiry in the past relative to "now" used by effective status.
     const [share] = await s.list.execute({ ownerId: OWNER, streamId: STREAM });
     expect(share?.status).toBe("expired");
 
+    // Still listed as expired; respond() applies the expires_at > now() guard.
     await expect(
       s.respond.execute({ viewerId: GRANTEE, shareId: share!.id, accept: true }),
     ).rejects.toMatchObject({ code: "not_found", status: 404 });
+    expect(s.shares.transitionAudits).toHaveLength(0);
+    expect(s.shares.shares.get(share!.id)?.status).toBe("pending");
   });
 
   it("re-invite after decline needs a fresh accept; audits decline in owner log", async () => {
@@ -290,7 +330,7 @@ describe("stream share grantee use cases (STH-71)", () => {
       accept: false,
     });
     expect(declined.status).toBe("declined");
-    expect(s.audit.rows.filter((r) => r.action === "share.decline")).toEqual([
+    expect(s.shares.transitionAudits.filter((r) => r.action === "share.decline")).toEqual([
       expect.objectContaining({ ownerId: OWNER, actorId: GRANTEE }),
     ]);
 
@@ -307,14 +347,20 @@ describe("stream share grantee use cases (STH-71)", () => {
     expect(accepted.status).toBe("active");
   });
 
-  it("leave ends active share with owner audit; second leave is 404", async () => {
+  it("leave ends active share with owner audit; second leave and foreign leave are 404", async () => {
     const s = stack();
     await s.invite.execute({ ownerId: OWNER, streamId: STREAM, email: "kid@example.com" });
     const [share] = await s.list.execute({ ownerId: OWNER, streamId: STREAM });
     await s.respond.execute({ viewerId: GRANTEE, shareId: share!.id, accept: true });
 
+    await expect(s.leave.execute({ viewerId: OTHER, shareId: share!.id })).rejects.toMatchObject({
+      code: "not_found",
+      status: 404,
+    });
+    expect(s.shares.shares.get(share!.id)?.status).toBe("active");
+
     await s.leave.execute({ viewerId: GRANTEE, shareId: share!.id });
-    expect(s.audit.rows.filter((r) => r.action === "share.leave")).toEqual([
+    expect(s.shares.transitionAudits.filter((r) => r.action === "share.leave")).toEqual([
       expect.objectContaining({ ownerId: OWNER, actorId: GRANTEE, streamId: STREAM }),
     ]);
 
@@ -325,5 +371,17 @@ describe("stream share grantee use cases (STH-71)", () => {
 
     const incoming = await s.listIncoming.execute({ viewerId: GRANTEE });
     expect(incoming).toHaveLength(0);
+  });
+
+  it("foreign decline leaves the share pending", async () => {
+    const s = stack();
+    await s.invite.execute({ ownerId: OWNER, streamId: STREAM, email: "kid@example.com" });
+    const [share] = await s.list.execute({ ownerId: OWNER, streamId: STREAM });
+
+    await expect(
+      s.respond.execute({ viewerId: OTHER, shareId: share!.id, accept: false }),
+    ).rejects.toMatchObject({ code: "not_found", status: 404 });
+    expect(s.shares.shares.get(share!.id)?.status).toBe("pending");
+    expect(s.shares.transitionAudits).toHaveLength(0);
   });
 });

@@ -73,8 +73,8 @@ export function buildStreamStack(options: BuildStreamStackOptions): StreamStack 
       listStreamShares: new ListStreamShares({ shares }),
       revokeStreamShare: new RevokeStreamShare({ shares, audit }),
       listIncomingShares: new ListIncomingShares({ shares }),
-      respondStreamShare: new RespondStreamShare({ shares, users, audit }),
-      leaveStreamShare: new LeaveStreamShare({ shares, users, audit }),
+      respondStreamShare: new RespondStreamShare({ shares }),
+      leaveStreamShare: new LeaveStreamShare({ shares }),
     },
   };
 }

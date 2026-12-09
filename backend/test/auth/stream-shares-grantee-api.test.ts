@@ -248,13 +248,25 @@ describe.skipIf(!migratorOk)("stream shares grantee API (STH-71)", () => {
     ).shares.find((s) => s.invitee_email === "bob-grantee@example.com" && s.status === "pending");
     expect(share).toBeDefined();
 
-    const foreign = await app.inject({
+    const foreignAccept = await app.inject({
       method: "POST",
       url: `/v1/shares/${share!.id}/accept`,
       headers: await carolHeaders(),
     });
-    expectAuthProblem(userApi, "/v1/shares/{shareId}/accept", "post", foreign, 404);
-    expect((foreign.json() as { code: string }).code).toBe("not_found");
+    expectAuthProblem(userApi, "/v1/shares/{shareId}/accept", "post", foreignAccept, 404);
+    expect((foreignAccept.json() as { code: string }).code).toBe("not_found");
+
+    const foreignDecline = await app.inject({
+      method: "POST",
+      url: `/v1/shares/${share!.id}/decline`,
+      headers: await carolHeaders(),
+    });
+    expectAuthProblem(userApi, "/v1/shares/{shareId}/decline", "post", foreignDecline, 404);
+    const stillPending = await admin.query<{ status: string }>(
+      `SELECT status FROM stream_shares WHERE id = $1`,
+      [share!.id],
+    );
+    expect(stillPending.rows[0]?.status).toBe("pending");
 
     const accepted = await app.inject({
       method: "POST",
@@ -273,6 +285,18 @@ describe.skipIf(!migratorOk)("stream shares grantee API (STH-71)", () => {
     expect(JSON.stringify(body)).not.toContain("carol");
     expect(JSON.stringify(body)).not.toContain("invitee_email");
 
+    const foreignLeave = await app.inject({
+      method: "DELETE",
+      url: `/v1/shares/${share!.id}`,
+      headers: await carolHeaders(),
+    });
+    expectAuthProblem(userApi, "/v1/shares/{shareId}", "delete", foreignLeave, 404);
+    const stillActive = await admin.query<{ status: string }>(
+      `SELECT status FROM stream_shares WHERE id = $1`,
+      [share!.id],
+    );
+    expect(stillActive.rows[0]?.status).toBe("active");
+
     const audits = await withOwner(appPool, aliceId, async (client) => {
       const { rows } = await client.query<{ action: string; actor_id: string }>(
         `SELECT action, actor_id::text AS actor_id FROM audit_log
@@ -282,6 +306,72 @@ describe.skipIf(!migratorOk)("stream shares grantee API (STH-71)", () => {
       return rows;
     });
     expect(audits.some((r) => r.actor_id === bobId)).toBe(true);
+  });
+
+  it("STH-101: audit uses share.owner_id when another account shares the owner email", async () => {
+    const twin = (
+      await admin.query<{ id: string }>(
+        `INSERT INTO users (email, display_name)
+         VALUES ('alice-grantee@example.com', 'Alice Twin')
+         RETURNING id`,
+      )
+    ).rows[0]!.id;
+    await admin.query(`UPDATE users SET owner_id = id WHERE id = $1`, [twin]);
+
+    const email = "frank-grantee@example.com";
+    const frank = await loginAs({
+      sub: "sub-frank-grantee",
+      email,
+      name: "Frank",
+    });
+    const invite = await app.inject({
+      method: "POST",
+      url: `/v1/streams/${streamId}/shares`,
+      headers: await aliceHeaders(),
+      payload: { email },
+    });
+    expect(invite.statusCode).toBe(201);
+
+    const listed = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/shares`,
+      headers: await aliceHeaders(),
+    });
+    const share = (
+      listed.json() as { shares: Array<{ id: string; invitee_email: string; status: string }> }
+    ).shares.find((s) => s.invitee_email === email && s.status === "pending");
+    expect(share).toBeDefined();
+
+    const accepted = await app.inject({
+      method: "POST",
+      url: `/v1/shares/${share!.id}/accept`,
+      headers: {
+        cookie: `sms_session=${frank.session}; sms_csrf=${frank.csrf}`,
+        "x-csrf-token": frank.csrf,
+        origin: "http://127.0.0.1:8080",
+        "content-type": "application/json",
+      },
+    });
+    expect(accepted.statusCode).toBe(200);
+
+    const ownerCount = await withOwner(appPool, aliceId, async (client) => {
+      const { rows } = await client.query<{ n: string }>(
+        `SELECT COUNT(*)::text AS n FROM audit_log
+         WHERE action = 'share.accept' AND stream_id = $1 AND actor_id = $2`,
+        [streamId, frank.id],
+      );
+      return Number(rows[0]?.n ?? 0);
+    });
+    expect(ownerCount).toBe(1);
+
+    const twinCount = await withOwner(appPool, twin, async (client) => {
+      const { rows } = await client.query<{ n: string }>(
+        `SELECT COUNT(*)::text AS n FROM audit_log
+         WHERE action = 'share.accept'`,
+      );
+      return Number(rows[0]?.n ?? 0);
+    });
+    expect(twinCount).toBe(0);
   });
 
   it("binds an unbound invite on first login with matching account email", async () => {

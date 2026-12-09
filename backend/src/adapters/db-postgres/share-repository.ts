@@ -444,7 +444,12 @@ export class PgShareRepository implements ShareRepository {
     })();
   }
 
-  respond(input: { viewerId: string; shareId: string; accept: boolean }): Promise<{
+  respond(input: {
+    viewerId: string;
+    shareId: string;
+    accept: boolean;
+    ip?: string | null;
+  }): Promise<{
     shareId: string;
     streamId: string;
     status: "active" | "declined";
@@ -459,10 +464,11 @@ export class PgShareRepository implements ShareRepository {
           status: "active" | "declined";
           accepted_at: Date | null;
           ended_at: Date | null;
-        }>(`SELECT * FROM app.share_respond($1, $2, $3)`, [
+        }>(`SELECT * FROM app.share_respond($1, $2, $3, $4::inet)`, [
           input.viewerId,
           input.shareId,
           input.accept,
+          input.ip ?? null,
         ]);
         const updated = rows[0];
         if (!updated) return null;
@@ -483,6 +489,7 @@ export class PgShareRepository implements ShareRepository {
   leave(input: {
     viewerId: string;
     shareId: string;
+    ip?: string | null;
   }): Promise<{ shareId: string; streamId: string; endedAt: Date } | null> {
     return (async () => {
       try {
@@ -490,9 +497,10 @@ export class PgShareRepository implements ShareRepository {
           share_id: string;
           stream_id: string;
           ended_at: Date;
-        }>(`SELECT share_id, stream_id, ended_at FROM app.share_leave($1, $2)`, [
+        }>(`SELECT share_id, stream_id, ended_at FROM app.share_leave($1, $2, $3::inet)`, [
           input.viewerId,
           input.shareId,
+          input.ip ?? null,
         ]);
         const row = rows[0];
         if (!row) return null;

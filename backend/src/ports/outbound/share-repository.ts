@@ -106,10 +106,18 @@ export type ShareRepository = {
   listSharedStreams(viewerId: string): Promise<SharedStreamListEntry[]>;
   /**
    * Accept or decline a pending, non-expired invite claimed by the viewer.
-   * Returns `null` when refused (wrong viewer, not pending, expired, or
-   * accept would create a second live share for the same grantee/stream).
+   * Writes `share.accept` / `share.decline` into the share owner's audit_log
+   * in the same transaction (STH-101). Returns `null` when refused (wrong
+   * viewer, not pending, expired, or accept would create a second live share
+   * for the same grantee/stream).
    */
-  respond(input: { viewerId: string; shareId: string; accept: boolean }): Promise<{
+  respond(input: {
+    viewerId: string;
+    shareId: string;
+    accept: boolean;
+    /** Client IP for audit_log; null omits. */
+    ip?: string | null;
+  }): Promise<{
     shareId: string;
     streamId: string;
     status: "active" | "declined";
@@ -117,11 +125,14 @@ export type ShareRepository = {
     endedAt: Date | null;
   } | null>;
   /**
-   * Grantee leaves an active share. Returns `null` when refused.
+   * Grantee leaves an active share. Writes `share.leave` into the share
+   * owner's audit_log in the same transaction (STH-101). Returns `null`
+   * when refused.
    */
   leave(input: {
     viewerId: string;
     shareId: string;
+    ip?: string | null;
   }): Promise<{ shareId: string; streamId: string; endedAt: Date } | null>;
   /**
    * Bind pending invites whose invitee_email matches account email (login claim).
