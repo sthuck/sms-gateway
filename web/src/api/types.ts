@@ -277,3 +277,29 @@ export type AiOptoutList = {
 export type CreateAiOptoutRequest = {
   pattern: string;
 };
+
+export type AuditActorType = "owner_session" | "pat" | "device" | "grantee";
+export type AuditTargetType = "owner_access_token" | "stream_share" | "device";
+
+export type AuditEntry = {
+  id: string;
+  occurred_at: string;
+  actor_type: AuditActorType;
+  actor_id: string;
+  /** Stable action string such as `token.create` or `share.invite`. */
+  action: string;
+  stream_id?: string | null;
+  message_count?: number | null;
+  target_type?: AuditTargetType | null;
+  target_id?: string | null;
+  /** `null` for rows not done by the viewing owner (for example grantee actions). */
+  ip?: string | null;
+  user_agent?: string | null;
+  metadata: Record<string, unknown>;
+};
+
+export type AuditEntryList = {
+  entries: AuditEntry[];
+  /** Opaque keyset cursor; `null` when there are no further pages. */
+  next_cursor: string | null;
+};

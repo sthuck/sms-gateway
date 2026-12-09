@@ -178,6 +178,23 @@ The base URL is `window.location.origin`.
   `src/api-docs/snippets.ts`.
 - The Docker web build copies those two docs files into the build stage (`backend/Dockerfile`).
 
+## Audit log (STH-98)
+
+`/audit` (nav: **Audit**) shows `GET /v1/audit` (session/JWT only, keyset cursor). Filters
+(`action`, `actor_type`, `stream_id`, `from`, `to`, with repeated keys for several values) live in
+the URL, so the route loader reads them and a filtered view is shareable. A `400` puts each
+`errors[].path` inline at its filter. **Load more** fetches the next page through a fetcher against
+`/audit/more`. `ip` and `user_agent` are `null` for rows not done by the owner (grantee actions) and
+show as "hidden"; a null target shows as a dash.
+
+- **Export** (`CSV`, `JSON`) fetches `GET /v1/audit/export?format=…` with the current filters
+  through the client (`getBlob`), reads `X-Audit-Export-Truncated` / `X-Audit-Export-Max-Rows`, then
+  saves a file. JSON is newline-delimited (one object per line). A capped export shows a notice.
+- **Revoke** is one click (after a confirm) for personal access tokens
+  (`DELETE /v1/tokens/{id}`) and stream shares (`DELETE /v1/streams/{stream_id}/shares/{id}`, the
+  `stream_id` comes from the entry) only; devices, agents and OAuth are not revokable here. A 404
+  shows "already revoked". The list reloads after a revoke.
+
 Session boot uses `GET /v1/auth/me`; server/network errors during boot show
 **Retry** without clearing an existing session (401 still means sign-in required).
 

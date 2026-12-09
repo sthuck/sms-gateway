@@ -69,15 +69,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
     }
 
     if (!response.ok) {
-      const problem = await readProblem(response);
-      const message = problem?.detail ?? problem?.title ?? `Request failed (${response.status})`;
-      const error = new ApiError(response.status, message, problem);
-
-      if (response.status === 401 && problem?.code !== "mfa_required") {
-        options.onUnauthorized?.();
-      }
-
-      throw error;
+      throw await toApiError(response);
     }
 
     if (response.status === 201 || response.headers.get("content-type")?.includes("json")) {
@@ -87,7 +79,35 @@ export function createApiClient(options: ApiClientOptions = {}) {
     return undefined as T;
   }
 
+  async function toApiError(response: Response): Promise<ApiError> {
+    const problem = await readProblem(response);
+    const message = problem?.detail ?? problem?.title ?? `Request failed (${response.status})`;
+    if (response.status === 401 && problem?.code !== "mfa_required") {
+      options.onUnauthorized?.();
+    }
+    return new ApiError(response.status, message, problem);
+  }
+
+  /**
+   * GET a non-JSON body (a file export) with the session cookie. Response headers come back
+   * too, because exports report truncation in them.
+   */
+  async function getBlob(
+    path: string,
+    requestOptions?: RequestOptions,
+  ): Promise<{ blob: Blob; headers: Headers }> {
+    const response = await fetchImpl(apiUrl(path), {
+      method: "GET",
+      credentials: "include",
+      headers: { Accept: "*/*" },
+      ...(requestOptions?.signal ? { signal: requestOptions.signal } : {}),
+    });
+    if (!response.ok) throw await toApiError(response);
+    return { blob: await response.blob(), headers: response.headers };
+  }
+
   return {
+    getBlob,
     get: <T>(path: string, options?: RequestOptions) =>
       request<T>("GET", path, undefined, options?.signal),
     post: <T>(path: string, body?: unknown, options?: RequestOptions) =>

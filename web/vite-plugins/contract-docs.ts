@@ -165,10 +165,15 @@ export function buildApiReference(doc: unknown): ApiReference {
     }
   }
 
+  const populated = [...groups.values()].filter((group) => group.endpoints.length > 0);
+  if (populated.length === 0) {
+    throw new Error("No endpoints found in the OpenAPI document (is `paths` missing or renamed?)");
+  }
+
   return {
     title: String(info["title"] ?? "API"),
     version: String(info["version"] ?? ""),
-    groups: [...groups.values()].filter((group) => group.endpoints.length > 0),
+    groups: populated,
   };
 }
 

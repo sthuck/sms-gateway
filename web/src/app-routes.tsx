@@ -17,6 +17,7 @@ import { TokensPage } from "./pages/TokensPage";
 import { pendingInvitesLoader } from "./streams/incoming-loaders";
 import { sharedWithMeRoutes } from "./streams/shared-routes";
 import { aiOptoutRoutes } from "./ai-optouts/routes";
+import { auditRoutes } from "./audit/routes";
 import { streamRoutes } from "./streams/routes";
 
 /** After the OIDC round trip lands on `/`, continue to the page the user originally wanted. */
@@ -55,6 +56,7 @@ export function createAppRoutes(options: AppRouteOptions): RouteObject[] {
                 { path: "docs", element: <ApiDocsPage /> },
                 ...streamRoutes(routeApi, options),
                 ...(options.aiEnabled ? aiOptoutRoutes(routeApi) : []),
+                ...auditRoutes(routeApi),
                 ...(options.sharingEnabled ? sharedWithMeRoutes(routeApi) : []),
               ],
             },
