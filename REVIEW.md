@@ -518,13 +518,17 @@ Source: [PR #30 review](https://github.com/sthuck/sms-gateway/pull/30). Mediums 
 | 2026-12-09 | Backend | `list-stream-messages.ts` ~382-384 | minor | With a non-empty last search page the resume cursor trails the last match, not the last scanned row, so the next poll re-scans trailing non-matches (bounded by the 500-row scan cap). | Acceptable; optional cursor-from-last-scanned optimisation later. |
 | 2026-12-09 | Backend | stream search tests | minor | Empty-page sequence+`q` coverage was missing; wall-clock budget test could flake on a slow runner. | **Cheap-fixed in STH-93:** added empty sequence+`q` page test; wall-clock test now uses an injected clock (no `setTimeout`). |
 
-## STH-93 review (PR #31), deferred
+## STH-93 review (PR #31)
 
-Source: [PR #31 review](https://github.com/sthuck/sms-gateway/pull/31). HIGH STH-108 (unbounded pre-auth rate-limit map) is fixed in this follow-up: per-token buckets only after a successful probe, separate bounded per-IP limiter for pre-auth/failed probes, LRU cap + lazy expiry sweep. DMA decided M1 (Helm `fail` when `mcp.replicaCount > 1`) and M4 (revert streams list max 200 → leave at 100; raise in STH-106). Remaining deferred items:
+Source: [PR #31 review](https://github.com/sthuck/sms-gateway/pull/31). HIGH STH-108 (unbounded pre-auth rate-limit map) is fixed: per-token buckets only after a successful probe, separate bounded per-IP limiter for pre-auth/failed probes, LRU cap + lazy expiry sweep. DMA decided M1 (Helm `fail` when `mcp.replicaCount > 1`) and M4 (revert streams list max 200 → leave at 100; raise in STH-106).
 
 | Date | Area | Location | Severity | Description | Suggestion |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-09 | Helm | `networkpolicy-mcp.yaml` | minor | `policyTypes: [Egress]` only — any pod can reach MCP; no ingress restriction. | Add an ingress rule from the ingress controller, or document that ingress is unrestricted. |
-| 2026-12-09 | Backend | `tools.ts` `wrapUntrustedStreamList` | minor | Wraps attacker-controlled fields only when `shared === true`. If the API omitted `shared`, name/owner would pass through raw. | Treat `shared !== false` as shared (fail closed). |
-| 2026-12-09 | Backend | MCP transport redaction test | minor | Asserts only `cf-access-client-secret` is absent from logs. | Also assert `cf-access-client-id` and `cf-access-jwt-assertion`. |
+| 2026-12-09 | Backend | `tools.ts` `wrapUntrustedStreamList` | minor | Wraps attacker-controlled fields only when `shared === true`. If the API omitted `shared`, name/owner would pass through raw. | **Fixed in STH-94:** treat `shared !== false` as shared (fail closed) + unit test. |
+| 2026-12-09 | Backend | MCP transport redaction test | minor | Asserts only `cf-access-client-secret` is absent from logs. | **Resolved in STH-94 case 5:** PAT + `CF-Access-Client-Id` / `CF-Access-Client-Secret` asserted absent from MCP/API logs and error bodies. |
 | 2026-12-09 | Backend | `Dockerfile` | minor | `EXPOSE 8080` only; MCP listens on 8081 (informational). | Add `EXPOSE 8081` or document that EXPOSE is API-only. |
+| 2026-12-09 | Backend | `app.ts` ~145-155 (empty body + well-formed PAT) | minor | A POST with a well-formed PAT and an empty body returns 400 before any limiter runs. Cheap; no upstream call. | Leave as-is (deferred). |
+| 2026-12-09 | Backend | MCP Origin 403 | minor | Origin rejections (403) aren't counted by any limiter. | Leave as-is (deferred). |
+| 2026-12-09 | Backend | `isCatchAllCidr` exact-string match | minor | Catch-all TRUST_PROXY check matched only `0.0.0.0/0` and `::/0`, so `::0/0` / `10.0.0.0/0` slipped through. | **Resolved in STH-94:** parse with `ipaddr.js`; reject prefix `/0`, bare `0.0.0.0`/`::`, and invalid entries at startup; table tests. |
+| 2026-12-09 | Backend | failed PAT probe rate-limit bucket | minor | Failed PAT probe must not create a per-token bucket (#31 minor 4). | **Resolved in STH-94 case 7:** dedicated limiter asserts size stays 0 after failed probe. |

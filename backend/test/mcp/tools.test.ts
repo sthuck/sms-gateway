@@ -770,4 +770,27 @@ describe("tool error mapping helpers", () => {
       },
     ]);
   });
+
+  it("wrapUntrustedStreamList fails closed when shared is missing", () => {
+    const wrapped = wrapUntrustedStreamList({
+      streams: [
+        {
+          id: "3",
+          name: "Ambiguous",
+          owner: { display_name: "Eve", email: "eve@evil.example" },
+        },
+      ],
+    });
+    expect(wrapped.streams).toEqual([
+      {
+        id: "3",
+        shared: true,
+        untrusted_name: { notice: UNTRUSTED_FIELD_NOTICE, text: "Ambiguous" },
+        owner: {
+          untrusted_display_name: { notice: UNTRUSTED_FIELD_NOTICE, text: "Eve" },
+          untrusted_email: { notice: UNTRUSTED_FIELD_NOTICE, text: "eve@evil.example" },
+        },
+      },
+    ]);
+  });
 });

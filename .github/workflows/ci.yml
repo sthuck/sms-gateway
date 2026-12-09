@@ -107,6 +107,8 @@ jobs:
         run: pnpm schema:equivalence
       - name: Stream sharing tenant-isolation suite (STH-74)
         run: pnpm exec vitest run test/security/stream-sharing-isolation.test.ts
+      - name: MCP PAT isolation and conformance suite (STH-94)
+        run: pnpm exec vitest run test/mcp/pat-conformance.test.ts
       - name: Test
         run: pnpm test
       - name: Build Docker image

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import ipaddr from "ipaddr.js";
 import {
   isProxyAddress,
   parseCorsAllowedOrigins,
@@ -214,7 +215,16 @@ export function assertSafeProductionTrustProxy(trustProxy: TrustProxyOption): vo
         `Invalid MCP configuration: TRUST_PROXY entry "${entry}" is not a valid IP/CIDR`,
       );
     }
-    if (isCatchAllCidr(entry)) {
+    let catchAll: boolean;
+    try {
+      catchAll = isCatchAllCidr(entry);
+    } catch (err) {
+      throw new Error(
+        `Invalid MCP configuration: TRUST_PROXY entry "${entry}" is not a valid IP/CIDR` +
+          (err instanceof Error ? `: ${err.message}` : ""),
+      );
+    }
+    if (catchAll) {
       throw new Error(
         `Invalid MCP configuration: TRUST_PROXY catch-all CIDR "${entry}" is refused in production`,
       );
@@ -222,13 +232,37 @@ export function assertSafeProductionTrustProxy(trustProxy: TrustProxyOption): vo
   }
 }
 
-/** True for 0.0.0.0/0 and ::/0 (and equivalent zero-prefix forms). */
+/**
+ * True when a TRUST_PROXY IP/CIDR entry would trust every address.
+ *
+ * Parses with `ipaddr.js` (same family as Fastify's proxy-addr). Rejects:
+ * - prefix length 0 (IPv4 or IPv6), including forms like `::0/0`, `10.0.0.0/0`
+ * - bare unspecified addresses `0.0.0.0` and `::`
+ * - any other entry whose mask covers the entire address space
+ *
+ * Invalid IP/CIDR strings throw so MCP startup fails closed with a clear message.
+ */
 export function isCatchAllCidr(entry: string): boolean {
-  const trimmed = entry.trim().toLowerCase();
-  if (trimmed === "0.0.0.0/0") return true;
-  if (trimmed === "::/0") return true;
-  // IPv4-mapped IPv6 catch-all is not accepted by isProxyAddress today; keep explicit.
-  return false;
+  const trimmed = entry.trim();
+  if (trimmed.length === 0) {
+    throw new Error("empty IP/CIDR entry");
+  }
+
+  try {
+    if (trimmed.includes("/")) {
+      const [, prefix] = ipaddr.parseCIDR(trimmed);
+      // /0 covers the entire address space for both IPv4 and IPv6.
+      return prefix === 0;
+    }
+
+    const addr = ipaddr.parse(trimmed);
+    // Bare unspecified addresses are treated as catch-all (no useful proxy peer).
+    return addr.toByteArray().every((octet) => octet === 0);
+  } catch (err) {
+    throw new Error(
+      `invalid IP/CIDR "${trimmed}": ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 }
 
 function trimTrailingSlash(url: string): string {
