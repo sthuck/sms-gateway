@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { ApiError } from "../api/client";
 import type { OwnerAccessToken, OwnerAccessTokenCreated, OwnerAccessTokenList } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
@@ -162,8 +163,8 @@ export function TokensPage() {
       <h1>Access tokens</h1>
       <p className="lede">
         Personal access tokens for read-only API access (messages and devices). Use{" "}
-        <code>Authorization: Bearer &lt;token&gt;</code> in scripts — see{" "}
-        <code>docs/agent-access.md</code> in the repository.
+        <code>Authorization: Bearer &lt;token&gt;</code> in scripts and MCP clients. See the{" "}
+        <Link to="/docs">API &amp; MCP docs</Link> for curl and MCP examples.
       </p>
 
       {secret ? (

@@ -22,6 +22,9 @@ COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY web/package.json ./web/
 RUN pnpm install --filter @sms-gateway/web... --frozen-lockfile
 COPY web ./web
+# Build-time docs data for the in-app API & MCP page (vite-plugins/contract-docs.ts).
+COPY docs/contracts/user-api.yaml ./docs/contracts/user-api.yaml
+COPY docs/mcp.md ./docs/mcp.md
 ARG VITE_APK_DOWNLOAD_URL=""
 ARG VITE_CSRF_COOKIE_NAME=""
 ARG VITE_APP_VERSION=""

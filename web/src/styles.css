@@ -791,3 +791,99 @@ select[aria-invalid="true"] {
   color: var(--muted);
   text-align: center;
 }
+
+/* API & MCP docs page. Colours come only from theme variables, so a dark theme just works. */
+.docs-page {
+  width: min(56rem, 100%);
+}
+
+.docs-page h2 {
+  margin-top: 2rem;
+}
+
+.docs-steps {
+  padding-left: 1.25rem;
+}
+
+.snippet {
+  margin: 0.5rem 0 1rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--fg) 5%, var(--bg));
+  min-width: 0;
+}
+
+.snippet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.snippet-label {
+  color: var(--muted);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.snippet-code {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  color: var(--fg);
+}
+
+.docs-tools {
+  padding-left: 1.25rem;
+}
+
+.docs-tools li {
+  margin-bottom: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.ref-endpoint {
+  margin: 0 0 1rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  min-width: 0;
+}
+
+.ref-title {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.ref-method {
+  display: inline-block;
+  min-width: 3.5rem;
+  padding: 0 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  text-align: center;
+}
+
+.ref-params,
+.ref-responses {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.ref-note {
+  color: var(--muted);
+}
+
+.snippet .btn {
+  background: var(--bg);
+  color: var(--fg);
+  border-color: var(--border);
+}

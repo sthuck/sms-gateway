@@ -163,6 +163,21 @@ is unpaginated by contract. A failed load shows an inline error with a retry, an
 shows an explanatory empty state. Code lives in `src/ai-optouts/` (loader, actions, small
 components) and `src/pages/AiOptoutsPage.tsx`.
 
+## API & MCP docs (STH-115)
+
+`/docs` (nav: **API & MCP**, also linked from the Tokens page) explains how to create a PAT, call
+the API with curl (list streams, read messages, cursor paging, `q` search, `order=sequence`
+resume) and connect MCP clients. Everything is copyable and uses the `<YOUR_TOKEN>` placeholder.
+The base URL is `window.location.origin`.
+
+- **API reference** is generated at build time from `docs/contracts/user-api.yaml` by the Vite
+  plugin in `vite-plugins/contract-docs.ts` (virtual module `virtual:api-reference`, parsed with
+  the `yaml` dev dependency) and lazy-loaded with `React.lazy`, so it is a separate chunk.
+- **MCP tools** (names, REST backing, one-line descriptions) are parsed from the Tools table in
+  `docs/mcp.md` (virtual module `virtual:mcp-tools`). The curl and config snippets live in
+  `src/api-docs/snippets.ts`.
+- The Docker web build copies those two docs files into the build stage (`backend/Dockerfile`).
+
 Session boot uses `GET /v1/auth/me`; server/network errors during boot show
 **Retry** without clearing an existing session (401 still means sign-in required).
 

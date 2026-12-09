@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient } from "../api/client";
 import type { OwnerAccessTokenCreated, OwnerAccessTokenList } from "../api/types";
@@ -35,6 +36,18 @@ describe("TokensPage", () => {
     vi.restoreAllMocks();
   });
 
+  it("links to the API & MCP docs", async () => {
+    render(
+      <MemoryRouter>
+        <TokensPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("link", { name: "API & MCP docs" })).toHaveAttribute(
+      "href",
+      "/docs",
+    );
+  });
+
   it("shows one-time token without curl snippet when access_headers is omitted", async () => {
     const tokenSecret = "smsg_pat_11111111-1111-4111-8111-111111111111_secret123";
     mockPost.mockResolvedValue({
@@ -48,7 +61,11 @@ describe("TokensPage", () => {
     } satisfies OwnerAccessTokenCreated);
 
     const user = userEvent.setup();
-    render(<TokensPage />);
+    render(
+      <MemoryRouter>
+        <TokensPage />
+      </MemoryRouter>,
+    );
 
     await waitFor(() => {
       expect(screen.getByPlaceholderText("e.g. home assistant")).toBeInTheDocument();
@@ -85,7 +102,11 @@ describe("TokensPage", () => {
 
     const user = userEvent.setup();
     const writeTextSpy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
-    render(<TokensPage />);
+    render(
+      <MemoryRouter>
+        <TokensPage />
+      </MemoryRouter>,
+    );
 
     await waitFor(() => {
       expect(screen.getByPlaceholderText("e.g. home assistant")).toBeInTheDocument();
