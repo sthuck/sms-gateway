@@ -71,7 +71,8 @@ async function main(): Promise<void> {
     await registerDeadLetterObserver(boss, deadLetterQueueName(name), { log, metrics });
   }
 
-  // STH-30: daily audit retention purge (SECURITY DEFINER; sms_app cannot DELETE).
+  // STH-30 / STH-113: daily audit retention purge (SECURITY DEFINER under
+  // sms_audit_retention; sms_app cannot DELETE or EXECUTE purge directly).
   await boss.createQueue(AUDIT_RETENTION_QUEUE, { retryLimit: 2 });
   await boss.schedule(AUDIT_RETENTION_QUEUE, AUDIT_RETENTION_CRON, {});
   await boss.work(AUDIT_RETENTION_QUEUE, { localConcurrency: 1 }, async () => {

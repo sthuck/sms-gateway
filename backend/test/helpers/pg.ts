@@ -82,6 +82,18 @@ export async function resetSchema(admin: Pool): Promise<void> {
     DROP SCHEMA IF EXISTS pgboss CASCADE;
     DROP SCHEMA IF EXISTS drizzle CASCADE;
   `);
+  // Roles are cluster-global. Drop post-baseline membership so stamp/catalog
+  // baselines are not polluted by a prior migrate:up on this cluster (STH-113).
+  await admin.query(`
+    DO $do$
+    BEGIN
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sms_audit_retention')
+         AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sms_app') THEN
+        REVOKE sms_audit_retention FROM sms_app;
+      END IF;
+    END
+    $do$;
+  `);
 }
 
 /** Owned tables discovered from the catalog (must have owner_id). */

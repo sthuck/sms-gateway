@@ -23,7 +23,8 @@ export type RunAuditRetentionOptions = {
 
 /**
  * Purge audit rows older than the retention cutoff via SECURITY DEFINER
- * `app.purge_audit_log`. Direct DELETE by sms_app remains revoked.
+ * `app.purge_audit_log` under SET ROLE `sms_audit_retention` (STH-113).
+ * Direct DELETE by sms_app remains revoked; EXECUTE is not granted to sms_app.
  */
 export async function runAuditRetention(options: RunAuditRetentionOptions): Promise<{
   deleted: number;

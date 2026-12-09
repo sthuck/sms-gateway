@@ -44,6 +44,8 @@ export type AuditListFilters = {
   from?: Date;
   /** Exclusive upper bound. */
   to?: Date;
+  /** Exact stream_id match (one or more UUIDs). */
+  streamIds?: string[];
 };
 
 export type ListAuditEntriesInput = {

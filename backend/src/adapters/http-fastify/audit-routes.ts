@@ -13,6 +13,7 @@ const listAuditQuerySchema = z
     cursor: singleQueryString.optional(),
     action: z.union([singleQueryString, z.array(singleQueryString)]).optional(),
     actor_type: z.union([singleQueryString, z.array(singleQueryString)]).optional(),
+    stream_id: z.union([singleQueryString, z.array(singleQueryString)]).optional(),
     from: singleQueryString.optional(),
     to: singleQueryString.optional(),
   })
@@ -23,6 +24,7 @@ const exportAuditQuerySchema = z
     format: singleQueryString.optional(),
     action: z.union([singleQueryString, z.array(singleQueryString)]).optional(),
     actor_type: z.union([singleQueryString, z.array(singleQueryString)]).optional(),
+    stream_id: z.union([singleQueryString, z.array(singleQueryString)]).optional(),
     from: singleQueryString.optional(),
     to: singleQueryString.optional(),
   })
@@ -114,6 +116,7 @@ export async function auditRoutes(app: FastifyInstance): Promise<void> {
         ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),
         ...(query.action !== undefined ? { action: query.action } : {}),
         ...(query.actor_type !== undefined ? { actorType: query.actor_type } : {}),
+        ...(query.stream_id !== undefined ? { streamId: query.stream_id } : {}),
         ...(query.from !== undefined ? { from: query.from } : {}),
         ...(query.to !== undefined ? { to: query.to } : {}),
       });
@@ -147,6 +150,7 @@ export async function auditRoutes(app: FastifyInstance): Promise<void> {
         ...(query.format !== undefined ? { format: query.format } : {}),
         ...(query.action !== undefined ? { action: query.action } : {}),
         ...(query.actor_type !== undefined ? { actorType: query.actor_type } : {}),
+        ...(query.stream_id !== undefined ? { streamId: query.stream_id } : {}),
         ...(query.from !== undefined ? { from: query.from } : {}),
         ...(query.to !== undefined ? { to: query.to } : {}),
       });

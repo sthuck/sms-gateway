@@ -5,6 +5,7 @@ import {
   MAX_AUDIT_LIST_LIMIT,
   decodeAuditCursor,
   encodeAuditCursor,
+  redactForeignActorClientHints,
   type AuditActorType,
 } from "../../domain/audit/index.js";
 import { InfrastructureError, isInfrastructureError } from "../../domain/errors.js";
@@ -13,6 +14,8 @@ import type {
   AuditListFilters,
   AuditRepository,
 } from "../../ports/outbound/audit-repository.js";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type ListAuditEntriesDeps = {
   audit: AuditRepository;
@@ -24,6 +27,7 @@ export type ListAuditEntriesInput = {
   cursor?: string;
   action?: string | string[];
   actorType?: string | string[];
+  streamId?: string | string[];
   from?: string;
   to?: string;
 };
@@ -64,7 +68,11 @@ export class ListAuditEntries {
       const last = slice[slice.length - 1];
       const nextCursor =
         hasMore && last ? encodeAuditCursor({ t: last.occurredAtUs, id: last.id }) : null;
-      return { entries: slice, nextCursor, limit };
+      return {
+        entries: slice.map(redactForeignActorClientHints),
+        nextCursor,
+        limit,
+      };
     } catch (err) {
       if (err instanceof AuditError) throw err;
       if (isInfrastructureError(err) || err instanceof InfrastructureError) throw err;
@@ -92,6 +100,7 @@ export function resolveLimit(raw: unknown): number {
 export function parseFilters(input: {
   action?: string | string[];
   actorType?: string | string[];
+  streamId?: string | string[];
   from?: string;
   to?: string;
 }): AuditListFilters {
@@ -122,6 +131,23 @@ export function parseFilters(input: {
     }
     if (actorTypes.length === actorTypesRaw.length) {
       filters.actorTypes = actorTypes;
+    }
+  }
+
+  const streamIdsRaw = normalizeStringList(input.streamId);
+  if (streamIdsRaw === "invalid") {
+    errors.push({ path: "stream_id", message: "must be one or more UUIDs" });
+  } else if (streamIdsRaw.length > 0) {
+    const streamIds: string[] = [];
+    for (const value of streamIdsRaw) {
+      if (!UUID_RE.test(value)) {
+        errors.push({ path: "stream_id", message: "must be a UUID" });
+        break;
+      }
+      streamIds.push(value);
+    }
+    if (streamIds.length === streamIdsRaw.length) {
+      filters.streamIds = streamIds;
     }
   }
 
@@ -165,7 +191,6 @@ function parseRfc3339(
     return undefined;
   }
   const d = new Date(ms);
-  // Round-trip guard against Date.parse leniency (e.g. 2026-02-30).
   if (Number.isNaN(d.getTime())) {
     errors.push({ path, message: "must be an RFC 3339 timestamp" });
     return undefined;

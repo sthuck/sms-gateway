@@ -1513,13 +1513,20 @@ paths:
         Filters (all optional, AND together):
         - `action` — one or more exact action strings (repeat the query key)
         - `actor_type` — one or more of `owner_session`, `pat`, `device`, `grantee`
+        - `stream_id` — one or more UUIDs (repeat the query key)
         - `from` / `to` — RFC 3339 timestamps; `from` inclusive, `to` exclusive
         - `limit` — default 50, max 200
         - `cursor` — opaque keyset cursor from a previous `next_cursor`
 
         Every invalid input returns `400 invalid_request` with
-        `errors[{path}]` (bad enum, bad date, `from >= to`, limit out of
-        range, malformed or tampered cursor). Never `5xx` for bad input.
+        `errors[{path}]` (bad enum, bad UUID, bad date, `from >= to`, limit
+        out of range, malformed or tampered cursor). Never `5xx` for bad input.
+
+        **Client-hint privacy:** `ip` and `user_agent` are returned only for
+        rows whose actor is the viewing owner (`owner_session`, `pat`,
+        `device`). Rows with `actor_type: grantee` (including share.accept /
+        decline / leave / read) always return `ip` and `user_agent` as `null`
+        on list and export; stored values are not deleted.
 
         `target_type` / `target_id` (when present) are enough to call the
         existing revoke endpoints — do not invent new revoke routes:
@@ -1554,6 +1561,19 @@ paths:
             type: array
             items:
               $ref: "#/components/schemas/AuditActorType"
+          style: form
+          explode: true
+        - name: stream_id
+          in: query
+          required: false
+          description: |
+            Exact stream filter. Repeat for multiple UUIDs. Bad value →
+            `400` with `errors[{path:"stream_id"}]`.
+          schema:
+            type: array
+            items:
+              type: string
+              format: uuid
           style: form
           explode: true
         - name: from
@@ -1653,9 +1673,9 @@ paths:
       tags: [Audit]
       summary: Export audit log entries
       description: |
-        Same filters as `GET /v1/audit` (no `cursor` / `limit`). Streams the
-        matching rows newest-first. **Session / OIDC JWT only** — PATs get
-        `403 forbidden`.
+        Same filters as `GET /v1/audit` (no `cursor` / `limit`), including
+        `stream_id`. Streams the matching rows newest-first. **Session /
+        OIDC JWT only** — PATs get `403 forbidden`.
 
         `format=csv` (default) or `format=json`. CSV uses a stable column
         order and neutralises formula injection by prefixing cells that
@@ -1666,6 +1686,9 @@ paths:
         JSON a final trailer object is not used — the stream simply stops
         after the cap; clients must honour the header). When under the
         cap the header is `false` or omitted.
+
+        Same client-hint privacy as list: `ip` / `user_agent` are null for
+        `actor_type: grantee` rows.
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -1695,6 +1718,19 @@ paths:
             type: array
             items:
               $ref: "#/components/schemas/AuditActorType"
+          style: form
+          explode: true
+        - name: stream_id
+          in: query
+          required: false
+          description: |
+            Exact stream filter. Repeat for multiple UUIDs. Bad value →
+            `400` with `errors[{path:"stream_id"}]`.
+          schema:
+            type: array
+            items:
+              type: string
+              format: uuid
           style: form
           explode: true
         - name: from
@@ -2572,21 +2608,33 @@ components:
           minimum: 0
           description: Present on read audits (messages returned in that call).
         target_type:
-          type: [string, "null"]
-          allOf:
+          oneOf:
             - $ref: "#/components/schemas/AuditTargetType"
-        target_id:
-          type: [string, "null"]
-          format: uuid
+            - type: "null"
           description: |
-            Id passed to the matching revoke endpoint. For
-            `stream_share`, also use `stream_id` as the path `{id}`.
+            Present when the row names a revocable target; otherwise null
+            (e.g. `owner.login`, plain reads without a revoke target).
+        target_id:
+          oneOf:
+            - type: string
+              format: uuid
+            - type: "null"
+          description: |
+            Id passed to the matching revoke endpoint when `target_type`
+            is set; otherwise null. For `stream_share`, also use
+            `stream_id` as the path `{id}`.
         ip:
           type: [string, "null"]
-          description: Client IP from Fastify `request.ip` only (never raw XFF).
+          description: |
+            Client IP from Fastify `request.ip` only (never raw XFF).
+            Always `null` when `actor_type` is `grantee` (list/export
+            privacy redaction; stored value is unchanged).
         user_agent:
           type: [string, "null"]
           maxLength: 512
+          description: |
+            Always `null` when `actor_type` is `grantee` (same privacy
+            rule as `ip`).
         metadata:
           type: object
           additionalProperties: true

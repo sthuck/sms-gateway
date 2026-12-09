@@ -19,3 +19,4 @@ export {
   type AuditCsvRow,
 } from "./csv.js";
 export { AuditError, type AuditErrorCode, type AuditFieldError } from "./errors.js";
+export { redactForeignActorClientHints } from "./privacy.js";

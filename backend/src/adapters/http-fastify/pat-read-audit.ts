@@ -1,4 +1,5 @@
 import type { FastifyRequest } from "fastify";
+import { InfrastructureError } from "../../domain/errors.js";
 
 /**
  * Append a single PAT read audit row (STH-30).
@@ -16,7 +17,9 @@ export async function appendPatReadAudit(
     return;
   }
   const audit = request.server.auditRepository;
-  if (!audit) return;
+  if (!audit) {
+    throw new InfrastructureError("audit repository is not configured");
+  }
 
   const ipRaw = request.ip?.trim();
   const ip = ipRaw && /^[0-9a-fA-F:.]+$/.test(ipRaw) ? ipRaw : null;

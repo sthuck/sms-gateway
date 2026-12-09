@@ -3,6 +3,7 @@ import {
   AuditError,
   auditCsvHeader,
   auditEntryToCsvRow,
+  redactForeignActorClientHints,
 } from "../../domain/audit/index.js";
 import { InfrastructureError, isInfrastructureError } from "../../domain/errors.js";
 import type { AuditEntryRecord, AuditRepository } from "../../ports/outbound/audit-repository.js";
@@ -19,6 +20,7 @@ export type ExportAuditEntriesInput = {
   format?: string;
   action?: string | string[];
   actorType?: string | string[];
+  streamId?: string | string[];
   from?: string;
   to?: string;
   maxRows?: number;
@@ -59,7 +61,8 @@ export class ExportAuditEntries {
           if (format === "csv") {
             yield `${auditCsvHeader()}\n`;
           }
-          for await (const entry of audit.export({ ownerId, filters, maxRows })) {
+          for await (const raw of audit.export({ ownerId, filters, maxRows })) {
+            const entry = redactForeignActorClientHints(raw);
             yield format === "csv" ? `${toCsv(entry)}\n` : `${toNdjson(entry)}\n`;
           }
         },

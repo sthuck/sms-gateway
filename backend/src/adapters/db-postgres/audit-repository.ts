@@ -82,6 +82,10 @@ function buildFilterClause(filters: AuditListFilters, params: unknown[]): string
     params.push(filters.to);
     clauses.push(`at < $${params.length}::timestamptz`);
   }
+  if (filters.streamIds && filters.streamIds.length > 0) {
+    params.push(filters.streamIds);
+    clauses.push(`stream_id = ANY($${params.length}::uuid[])`);
+  }
   return clauses.length > 0 ? `AND ${clauses.join(" AND ")}` : "";
 }
 
@@ -234,17 +238,36 @@ export class PgAuditRepository implements AuditRepository {
   }
 }
 
-/** Call SECURITY DEFINER purge; returns deleted row count for one batch. */
+/**
+ * Call SECURITY DEFINER purge under `sms_audit_retention` (STH-113).
+ * `sms_app` has membership with INHERIT FALSE, so SET LOCAL ROLE is required.
+ * Returns deleted row count for one batch.
+ */
 export async function purgeAuditLogBatch(
   pool: Pool,
   cutoff: Date,
   batchSize = 1000,
 ): Promise<number> {
   return withDbInfra("audit purge failed", async () => {
-    const { rows } = await pool.query<{ purge_audit_log: number } & QueryResultRow>(
-      `SELECT app.purge_audit_log($1::timestamptz, $2::integer) AS purge_audit_log`,
-      [cutoff, batchSize],
-    );
-    return Number(rows[0]?.purge_audit_log ?? 0);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL ROLE sms_audit_retention");
+      const { rows } = await client.query<{ purge_audit_log: number } & QueryResultRow>(
+        `SELECT app.purge_audit_log($1::timestamptz, $2::integer) AS purge_audit_log`,
+        [cutoff, batchSize],
+      );
+      await client.query("COMMIT");
+      return Number(rows[0]?.purge_audit_log ?? 0);
+    } catch (err) {
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        // ignore rollback failure
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
   });
 }
