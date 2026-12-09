@@ -276,8 +276,8 @@ export async function seedTwoOwners(admin: Pool): Promise<SeededOwners> {
     );
 
     await client.query(
-      `INSERT INTO sender_ai_optout (owner_id, sender_pattern)
-       VALUES ($1, 'BankA*'), ($2, 'BankB*')`,
+      `INSERT INTO sender_ai_optout (owner_id, sender_pattern, normalized_pattern)
+       VALUES ($1, 'BankA*', 'banka*'), ($2, 'BankB*', 'bankb*')`,
       [userA, userB],
     );
 

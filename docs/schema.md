@@ -169,6 +169,8 @@ erDiagram
     uuid id PK
     uuid owner_id FK
     text sender_pattern
+    text normalized_pattern
+    timestamptz created_at
   }
 ```
 
@@ -189,7 +191,7 @@ erDiagram
 | `agent_clients` | `api_key` (hash + prefix) or `oauth` (`client_id` + redirect URIs). |
 | `agent_grants` | Scopes default `stream:read`. |
 | `audit_log` | Actor is `user` \| `device` \| `agent`. |
-| `sender_ai_optout` | Per-owner sender patterns excluded from AI classification. |
+| `sender_ai_optout` | Per-owner sender patterns excluded from AI classification (STH-29). `sender_pattern` is owner-entered (optional trailing `*` for prefix); `normalized_pattern` is the match key (E.164 / lowercase). Unique `(owner_id, normalized_pattern)`. |
 | `queue_processed_jobs` | Handler idempotency / dedupe keys (STH-12). Not for message bodies. |
 
 Every owned table carries `owner_id` so RLS is a single predicate. Foreign
@@ -428,6 +430,17 @@ The per-stream and pending-per-owner caps are a `COUNT` followed by an `INSERT` 
 | Keywords per rule / keyword length | 32 / 64 chars      | `types.ts`                                                |
 | Sender value length                | 64 chars           | `types.ts`                                                |
 | Stream name / AI prompt length     | 120 / 4 000 chars  | `types.ts`                                                |
+
+### AI classifier opt-outs (STH-29)
+
+| Limit | Value | Enforced in |
+| --- | --- | --- |
+| Opt-outs per owner | 100 | `MAX_AI_OPTOUTS_PER_OWNER` in `backend/src/domain/ai/optout-pattern.ts`; counted in `backend/src/adapters/db-postgres/sender-ai-optout-repository.ts` |
+| Pattern length (incl. trailing `*`) | 1..65 | `MAX_AI_OPTOUT_PATTERN_LEN` / `parseAiOptoutPattern`; OpenAPI `maxLength: 65` |
+
+Per-owner cap is a `COUNT` followed by an `INSERT` in one `withOwner` transaction. Before counting, `PgSenderAiOptoutRepository.insert` takes `pg_advisory_xact_lock(hashtextextended('sender-ai-optout:' || owner_id::text, 0))`. Unique `(owner_id, normalized_pattern)` rejects duplicates as `409 conflict`. Cap denial uses `400 ai_optout_limit` (plain validation, not a rate limit). Create/delete write `ai_optout.create` / `ai_optout.delete` audit rows in the same transaction.
+
+HTTP: `/v1/ai-optouts` is **session cookie or OIDC JWT only** (including GET). Owner PATs get `403` on every method — not on `OWNER_PAT_READ_ALLOWLIST`. Default phone region for pattern/sender normalisation is `IL` (STH-111).
 
 ### Devices, ingestion and tokens
 

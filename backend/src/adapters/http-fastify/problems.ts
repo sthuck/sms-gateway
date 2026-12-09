@@ -13,6 +13,8 @@ export type ProblemCode =
   | "share_limit_per_stream"
   | "share_limit_pending_owner"
   | "invite_rate_limited"
+  | "conflict"
+  | "ai_optout_limit"
   | "content_hash_mismatch"
   | "invalid_pairing_code"
   | "invalid_public_key"
@@ -50,6 +52,8 @@ const TITLES: Record<ProblemCode, string> = {
   share_limit_per_stream: "Share per-stream limit exceeded",
   share_limit_pending_owner: "Pending invite limit exceeded",
   invite_rate_limited: "Invite rate limit exceeded",
+  conflict: "Conflict",
+  ai_optout_limit: "AI opt-out limit exceeded",
   content_hash_mismatch: "Content hash mismatch",
   invalid_pairing_code: "Invalid pairing code",
   invalid_public_key: "Invalid public key",

@@ -63,8 +63,8 @@ describe.skipIf(!migratorOk)("withOwner helper", () => {
     await expect(
       withOwner(app, ownerA, async (client) => {
         await client.query(
-          `INSERT INTO sender_ai_optout (owner_id, sender_pattern)
-           VALUES ($1, 'temp-pattern')`,
+          `INSERT INTO sender_ai_optout (owner_id, sender_pattern, normalized_pattern)
+           VALUES ($1, 'temp-pattern', 'temp-pattern')`,
           [ownerA],
         );
         throw new Error("boom");

@@ -32,7 +32,7 @@ info:
     yet implemented. `x-planned-pat: STH-NN` marks a documented `bearerAuth`
     alternative that is not live yet (session/JWT still work). Contract
     tests skip those until the named ticket lands.
-  version: 0.17.0
+  version: 0.18.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -67,6 +67,14 @@ tags:
       Owner personal access tokens (PATs). Create/list/revoke require a
       session or OIDC JWT — never another PAT. The secret is returned once
       on create and stored only as a SHA-256 hash.
+  - name: AiOptouts
+    description: |
+      Per-owner sender patterns that must never be sent to the AI classifier
+      (STH-29). Create/list/delete require a session or OIDC JWT — never a
+      PAT. Shared-stream grantees have no access. Patterns are exact match
+      on the normalised sender (E.164 for phones, case-insensitive for
+      alphanumeric), optionally with a trailing `*` for prefix match.
+      Duplicate normalised patterns return `409 conflict` (not idempotent).
 
 paths:
   /v1/auth/login:
@@ -1349,6 +1357,140 @@ paths:
         "503":
           $ref: "#/components/responses/AuthMisconfigured"
 
+  /v1/ai-optouts:
+    post:
+      operationId: createAiOptout
+      tags: [AiOptouts]
+      summary: Add a sender AI opt-out pattern
+      description: |
+        Stores an owner-managed sender pattern that causes the classifier
+        pipeline to skip messages from matching senders. No user-supplied
+        regex: exact match on the normalised form, or prefix match when the
+        pattern ends with `*`.
+
+        **Auth: session cookie or OIDC JWT only** (same as `/v1/tokens`).
+        Owner PATs (`smsg_pat_…`) are rejected with `403 forbidden` on every
+        method, including GET — opt-outs are privacy metadata, not agent reads.
+
+        Duplicate normalised patterns → `409 conflict` with
+        `errors: [{ path: "pattern", … }]`. Cap of 100 patterns per owner →
+        `400 ai_optout_limit`. Invalid characters/length → `400 invalid_request`
+        with field errors. Audit: `ai_optout.create` in the same transaction.
+      security:
+        - sessionCookie: []
+        - bearerJwt: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [pattern]
+              properties:
+                pattern:
+                  type: string
+                  minLength: 1
+                  maxLength: 65
+                  description: |
+                    Sender pattern. Letters, digits, `+`, `.`, `_`, `-`,
+                    spaces, parentheses, and an optional trailing `*` for
+                    prefix match. Example: `Bank*` or `+15551234567`.
+      responses:
+        "201":
+          description: Opt-out created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AiOptout"
+        "400":
+          description: |
+            Validation failure or per-owner cap. Cap uses `code: ai_optout_limit`;
+            other validation uses `invalid_request`. Both may include `errors`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Normalised pattern already exists for this owner
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                conflict:
+                  value:
+                    type: https://sms-gateway.example/problems/conflict
+                    title: Conflict
+                    status: 409
+                    detail: Opt-out pattern already exists
+                    code: conflict
+                    retryable: false
+                    errors:
+                      - path: pattern
+                        message: Opt-out pattern already exists
+        "503":
+          $ref: "#/components/responses/AuthMisconfigured"
+    get:
+      operationId: listAiOptouts
+      tags: [AiOptouts]
+      summary: List sender AI opt-out patterns
+      description: |
+        Returns the caller's opt-outs (newest first). **Session/JWT only** —
+        owner PATs receive `403 forbidden` (GET is not on the PAT allow-list).
+        Shared-stream grantees see none (owner-scoped).
+      security:
+        - sessionCookie: []
+        - bearerJwt: []
+      responses:
+        "200":
+          description: Opt-out list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AiOptoutList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/AuthMisconfigured"
+
+  /v1/ai-optouts/{id}:
+    delete:
+      operationId: deleteAiOptout
+      tags: [AiOptouts]
+      summary: Delete a sender AI opt-out
+      description: |
+        Missing or another owner's id returns uniform `404`. Audit:
+        `ai_optout.delete` in the same transaction as the delete.
+        **Session/JWT only** — owner PATs receive `403 forbidden`.
+      security:
+        - sessionCookie: []
+        - bearerJwt: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Deleted
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/AuthMisconfigured"
+
 components:
   securitySchemes:
     sessionCookie:
@@ -2082,6 +2224,37 @@ components:
           items:
             $ref: "#/components/schemas/OwnerAccessToken"
 
+    AiOptout:
+      type: object
+      additionalProperties: false
+      required: [id, pattern, normalized, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        pattern:
+          type: string
+          description: Owner-entered pattern (may end with `*`).
+          maxLength: 65
+        normalized:
+          type: string
+          description: |
+            Server match key (E.164 for phones, lowercase alphanumeric;
+            trailing `*` preserved for prefix match).
+        created_at:
+          type: string
+          format: date-time
+
+    AiOptoutList:
+      type: object
+      additionalProperties: false
+      required: [optouts]
+      properties:
+        optouts:
+          type: array
+          items:
+            $ref: "#/components/schemas/AiOptout"
+
     Problem:
       type: object
       additionalProperties: true
@@ -2113,6 +2286,8 @@ components:
             - share_limit_per_stream
             - share_limit_pending_owner
             - invite_rate_limited
+            - conflict
+            - ai_optout_limit
             - internal_error
             - service_unavailable
         retryable:
@@ -2122,8 +2297,10 @@ components:
           description: |
             Field-pathed validation errors. Present (and non-empty) on some
             `400 invalid_request` responses: stream create/update/preview
-            (for example `rules_json[0].rules[1].pattern`), and share invite
-            invalid/self email (`path: email`). Omitted otherwise.
+            (for example `rules_json[0].rules[1].pattern`), share invite
+            invalid/self email (`path: email`), and AI opt-out pattern
+            validation (`path: pattern`). Also on `409 conflict` /
+            `400 ai_optout_limit` for opt-outs. Omitted otherwise.
           items:
             $ref: "#/components/schemas/ProblemFieldError"
 

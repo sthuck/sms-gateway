@@ -458,6 +458,18 @@ describe.skipIf(!migratorOk)("OpenAPI contract shapes (STH-14 / STH-15 endpoints
     const tokenPostSec = userApi.paths["/v1/tokens"]?.post?.security ?? [];
     expect(tokenPostSec.some((s) => "bearerAuth" in s)).toBe(false);
   });
+
+  it("OpenAPI declares AI opt-out endpoints without bearerAuth (STH-29)", () => {
+    expect(userApi.paths["/v1/ai-optouts"]?.post).toBeTruthy();
+    expect(userApi.paths["/v1/ai-optouts"]?.get).toBeTruthy();
+    expect(userApi.paths["/v1/ai-optouts/{id}"]?.delete).toBeTruthy();
+    const postSec = userApi.paths["/v1/ai-optouts"]?.post?.security ?? [];
+    const getSec = userApi.paths["/v1/ai-optouts"]?.get?.security ?? [];
+    expect(postSec.some((s) => "bearerAuth" in s)).toBe(false);
+    expect(getSec.some((s) => "bearerAuth" in s)).toBe(false);
+    expect(userApi.components?.schemas?.AiOptout).toBeTruthy();
+    expect(userApi.components?.schemas?.AiOptoutList).toBeTruthy();
+  });
 });
 
 function cookieValue(res: { headers: Record<string, unknown> }, name: string): string | undefined {

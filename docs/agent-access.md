@@ -5,6 +5,8 @@ full SMS inbox plus the owner's streams and streams actively shared with the
 owner. PATs are read-only: they cannot write, manage tokens, manage shares,
 accept/decline invites, or revoke devices (`403 forbidden`). Allow-listed
 reads are documented in `user-api.yaml`; see `docs/design/stream-sharing.md`.
+Sender AI opt-outs (`/v1/ai-optouts`, including GET) are session/JWT-only —
+PATs always get `403` (privacy metadata, not an agent read surface).
 
 ## Create a token
 

@@ -15,6 +15,7 @@ export { PgShareInviteRateLimiter } from "./pg-share-invite-rate-limiter.js";
 export { PgShareReadRateLimiter } from "./pg-share-read-rate-limiter.js";
 export { PgUserKeyRepository } from "./user-key-repository.js";
 export { PgOwnerAccessTokenRepository } from "./owner-access-token-repository.js";
+export { PgSenderAiOptoutRepository } from "./sender-ai-optout-repository.js";
 export { PgAuditRepository } from "./audit-repository.js";
 export {
   lookupDeviceForAuth,

@@ -430,11 +430,14 @@ export const senderAiOptout = pgTable(
     ownerId: uuid("owner_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    /** Owner-entered pattern (optional trailing `*` for prefix match). */
     senderPattern: text("sender_pattern").notNull(),
+    /** Match key: E.164 or lowercase alphanumeric; trailing `*` for prefix. */
+    normalizedPattern: text("normalized_pattern").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    unique("sender_ai_optout_owner_pattern_unique").on(t.ownerId, t.senderPattern),
+    unique("sender_ai_optout_owner_normalized_unique").on(t.ownerId, t.normalizedPattern),
     index("idx_sender_ai_optout_owner").on(t.ownerId),
     pgPolicy("owner_isolation", ownerIsolation),
   ],

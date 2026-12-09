@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import { ClassifyMessage } from "../application/use-cases/classify-message.js";
+import type { PrepareForClassifier } from "../application/use-cases/prepare-for-classifier.js";
 import {
   DefaultRuleEvaluator,
   NoopAiEvaluator,
@@ -19,6 +20,7 @@ import type { QueuePublisher } from "../ports/outbound/queue-publisher.js";
 import { Re2SafeRegexCompiler } from "../adapters/re2/index.js";
 import type { MembershipNotifier } from "../ports/outbound/membership-notifier.js";
 import type { BodyCodec } from "../ports/outbound/body-codec.js";
+import { buildAiOptoutStack } from "./build-ai-optout.js";
 import { buildEncryptionStack } from "./build-encryption.js";
 
 export type WorkerStack = {
@@ -36,6 +38,9 @@ export type BuildWorkerStackOptions = {
   ruleEvaluator?: RuleEvaluator;
   aiEvaluator?: AiEvaluator;
   notifier?: MembershipNotifier;
+  prepareForClassifier?: PrepareForClassifier;
+  /** Opt-out phone region (defaults to IL / STH-111). */
+  defaultPhoneRegion?: string;
 };
 
 export function buildWorkerStack(options: BuildWorkerStackOptions): WorkerStack {
@@ -51,6 +56,17 @@ export function buildWorkerStack(options: BuildWorkerStackOptions): WorkerStack 
   const aiEvaluator = options.aiEvaluator ?? new NoopAiEvaluator();
   const notifier = options.notifier ?? new NoopMembershipNotifier();
 
+  const prepareForClassifier =
+    options.prepareForClassifier ??
+    buildAiOptoutStack({
+      pool: options.pool,
+      ...(options.defaultPhoneRegion ? { defaultRegion: options.defaultPhoneRegion } : {}),
+    }).prepareForClassifier;
+
+  if (!prepareForClassifier) {
+    throw new Error("PrepareForClassifier is required for the worker classify stack");
+  }
+
   const classifyMessage = new ClassifyMessage({
     messages,
     streams,
@@ -58,6 +74,7 @@ export function buildWorkerStack(options: BuildWorkerStackOptions): WorkerStack 
     ruleEvaluator,
     aiEvaluator,
     notifier,
+    prepareForClassifier,
   });
 
   return {

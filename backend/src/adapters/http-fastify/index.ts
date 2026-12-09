@@ -12,6 +12,12 @@ export {
 export { authRoutes } from "./auth-routes.js";
 export { tokenRoutes } from "./token-routes.js";
 export {
+  aiOptoutPlugin,
+  type AiOptoutPluginOptions,
+  type AiOptoutUseCases,
+} from "./ai-optout-plugin.js";
+export { aiOptoutRoutes } from "./ai-optout-routes.js";
+export {
   devicePlugin,
   requireDeviceAuth,
   deviceAuthPreHandler,
