@@ -1,0 +1,105 @@
+import type { StreamMessageCursor } from "../../domain/stream/cursor.js";
+import type {
+  IncomingShare,
+  SharedStreamListEntry,
+  SharedStreamMessage,
+  StreamShare,
+} from "../../domain/share/types.js";
+
+export type InsertStreamShareInput = {
+  ownerId: string;
+  streamId: string;
+  /** Stored lowercased. */
+  inviteeEmail: string;
+  /** Set when an account with that email already exists; never exposed to owner. */
+  granteeId?: string | null;
+  expiresAt?: Date;
+};
+
+export type ListIncomingSharesInput = {
+  viewerId: string;
+};
+
+export type SharedStreamPageBrowseInput = {
+  viewerId: string;
+  streamId: string;
+  limit: number;
+  order: "received_at";
+  cursor?: StreamMessageCursor;
+  /** Client IP for audit_log; null omits. */
+  ip?: string | null;
+};
+
+export type SharedStreamPageResumeInput = {
+  viewerId: string;
+  streamId: string;
+  limit: number;
+  order: "sequence";
+  /** Exclusive lower bound on membership_seq; omit/0 to start from the beginning. */
+  afterSeq?: number;
+  ip?: string | null;
+};
+
+export type SharedStreamPageInput = SharedStreamPageBrowseInput | SharedStreamPageResumeInput;
+
+export type SharedStreamPageResult = {
+  /** `null` when the viewer has no active share on the stream (caller maps to 404). */
+  messages: SharedStreamMessage[] | null;
+};
+
+/**
+ * Stream sharing persistence (Phase 7 / STH-69).
+ *
+ * - Owner-scoped methods run under RLS (`withOwner`).
+ * - Grantee-side methods call `SECURITY DEFINER` functions (no owner GUC).
+ * - `null` / `false` / empty = domain absence or refused transition only.
+ * - Infra failures MUST throw `InfrastructureError`.
+ */
+export type ShareRepository = {
+  /** Insert a pending share for a stream the owner can see. */
+  insert(input: InsertStreamShareInput): Promise<StreamShare | null>;
+  /** List all shares for a stream owned by the caller. */
+  listByStream(ownerId: string, streamId: string): Promise<StreamShare[] | null>;
+  /**
+   * Cancel a pending invite or revoke an active share. Idempotent: already
+   * declined/revoked returns `"already_ended"`. Missing → `"missing"`.
+   */
+  revoke(
+    ownerId: string,
+    streamId: string,
+    shareId: string,
+  ): Promise<"revoked" | "already_ended" | "missing">;
+
+  listIncoming(input: ListIncomingSharesInput): Promise<IncomingShare[]>;
+  listSharedStreams(viewerId: string): Promise<SharedStreamListEntry[]>;
+  /**
+   * Accept or decline a pending, non-expired invite claimed by the viewer.
+   * Returns `null` when refused (wrong viewer, not pending, expired).
+   */
+  respond(input: { viewerId: string; shareId: string; accept: boolean }): Promise<{
+    shareId: string;
+    streamId: string;
+    status: "active" | "declined";
+    acceptedAt: Date | null;
+    endedAt: Date | null;
+  } | null>;
+  /**
+   * Grantee leaves an active share. Returns `null` when refused.
+   */
+  leave(input: {
+    viewerId: string;
+    shareId: string;
+  }): Promise<{ shareId: string; streamId: string; endedAt: Date } | null>;
+  /**
+   * Bind pending invites whose invitee_email matches account email (login claim).
+   */
+  claimPending(input: {
+    viewerId: string;
+    accountEmail: string;
+  }): Promise<Array<{ shareId: string; streamId: string }>>;
+  /**
+   * Cross-tenant shared stream page via `app.shared_stream_page`.
+   * Returns `{ messages: null }` when the viewer has no active share.
+   */
+  pageMessages(input: SharedStreamPageInput): Promise<SharedStreamPageResult>;
+};

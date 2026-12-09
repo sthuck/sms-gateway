@@ -10,6 +10,7 @@ export { PgPairRateLimiter } from "./pg-pair-rate-limiter.js";
 export { PgIngestRateLimiter } from "./pg-ingest-rate-limiter.js";
 export { PgMessageRepository } from "./message-repository.js";
 export { allocateMembershipSeqs, PgStreamRepository } from "./stream-repository.js";
+export { PgShareRepository } from "./share-repository.js";
 export { PgUserKeyRepository } from "./user-key-repository.js";
 export { PgOwnerAccessTokenRepository } from "./owner-access-token-repository.js";
 export { PgAuditRepository } from "./audit-repository.js";
