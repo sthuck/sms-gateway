@@ -75,7 +75,9 @@ User input must never produce an HTTP 5xx from MCP.
 ## Logging
 
 **Logged (safe):** method, sanitized URL path, request id, non-sensitive error
-class/message, health probes.
+class/message. `/healthz` and `/readyz` skip automatic request log lines
+(Fastify `LogController.disableRequestLogging`); a failing readiness check
+still logs at warn via the root logger.
 
 **Never logged:** PAT / `Authorization`, SMS bodies, senders, pairing codes,
 `CF-Access-*` headers / secrets, query `q` values, key material. See

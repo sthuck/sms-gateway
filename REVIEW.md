@@ -569,6 +569,14 @@ Source: [PR #38 review 6266075238](https://github.com/sthuck/sms-gateway/pull/38
 | 2026-12-09 | Backend | `purgeAuditLogBatch` pool client | minor | If `ROLLBACK` itself fails, `client.release()` still returns the connection without discard (tiny chance of a poisoned pooled connection). | `release(true)` / destroy on rollback failure. |
 | 2026-12-09 | Backend | `audit-api.test.ts` export privacy | minor | JSON export asserts grantee `ip` is null but not `user_agent`; CSV export is not asserted for either (shared redaction path makes this low risk). | Assert both fields on JSON and CSV. |
 
+## 2026-12-09 — STH-112 index drop PR #40 follow-ups
+
+Source: [PR #40](https://github.com/sthuck/sms-gateway/pull/40) (STH-112) review carry-over.
+
+| Date | Area | Location | Severity | Description | Suggestion |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-09 | Backend | `migrations.test.ts` STH-112 EXPLAIN | minor | The plan assert relies on the planner choosing `stream_membership_stream_seq_unique` with only 3 rows; a seqscan can flake the match. | Harden with `SET enable_seqscan = off` for the EXPLAIN, or assert via `pg_indexes` only if the plan check flakes. |
+
 ## 2026-12-09 — PR #37 (STH-29 AI opt-out settings page) follow-ups
 
 Source: [PR #37](https://github.com/sthuck/sms-gateway/pull/37) review. Both rows are open.

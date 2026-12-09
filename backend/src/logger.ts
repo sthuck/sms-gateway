@@ -160,6 +160,22 @@ export const REDACT_PATHS = [
 
 export const REDACT_CENSOR = "[REDACTED]";
 
+/** Liveness / readiness probe paths shared by the API and MCP Fastify servers. */
+export const PROBE_PATHS = ["/healthz", "/readyz"] as const;
+
+const PROBE_PATH_SET = new Set<string>(PROBE_PATHS);
+
+/**
+ * True when `url` (with or without a query string) is a kube probe path.
+ * Used with Fastify `LogController({ disableRequestLogging })` so probe
+ * request lines are suppressed while handler `app.log.warn` still fires.
+ */
+export function isProbePath(url: string): boolean {
+  const q = url.indexOf("?");
+  const path = q === -1 ? url : url.slice(0, q);
+  return PROBE_PATH_SET.has(path);
+}
+
 /**
  * Sanitize a request URL for log context. Keeps the path. Query values are
  * fail-closed: only `LOGGED_QUERY_ALLOWLIST` keys keep their values; every
