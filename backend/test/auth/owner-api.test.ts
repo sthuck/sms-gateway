@@ -380,7 +380,10 @@ describe.skipIf(!migratorOk)("owner messages + devices API (STH-21)", () => {
     expect(bobDevices.devices.map((d) => d.id)).not.toEqual(expect.arrayContaining(aliceIds));
 
     const foreignCursor = Buffer.from(
-      `${new Date(Date.UTC(2026, 4, 1, 0, 0, 99)).toISOString()}_${bobDevice}`,
+      JSON.stringify({
+        t: new Date(Date.UTC(2026, 4, 1, 0, 0, 99)).getTime() * 1000,
+        id: bobDevice,
+      }),
       "utf8",
     ).toString("base64url");
     const cross = await app.inject({
@@ -393,6 +396,185 @@ describe.skipIf(!migratorOk)("owner messages + devices API (STH-21)", () => {
       contentType: "application/json",
     }) as { devices: Array<{ id: string }> };
     expect(crossBody.devices.map((d) => d.id)).not.toContain(bobDevice);
+  });
+
+  it("GET /v1/devices keyset keeps sub-ms rows and same-ms id ties (STH-78)", async () => {
+    await admin.query(`DELETE FROM device_credentials WHERE owner_id = $1`, [aliceId]);
+    await admin.query(`DELETE FROM devices WHERE owner_id = $1`, [aliceId]);
+
+    const stamps = [
+      "2026-05-01T12:00:00.123456+00",
+      "2026-05-01T12:00:00.123789+00",
+      "2026-05-01T12:00:00.123999+00",
+      "2026-05-01T12:00:00.500000+00",
+      "2026-05-01T12:00:00.500000+00",
+    ];
+    const ids: string[] = [];
+    for (let i = 0; i < stamps.length; i += 1) {
+      const row = await admin.query<{ id: string }>(
+        `INSERT INTO devices (owner_id, name, platform_info, status, created_at)
+         VALUES ($1, $2, '{}'::jsonb, 'active', $3::timestamptz) RETURNING id`,
+        [aliceId, `µs-${i}`, stamps[i]],
+      );
+      const id = row.rows[0]!.id;
+      ids.push(id);
+      await admin.query(
+        `INSERT INTO device_credentials (owner_id, device_id, public_key)
+         VALUES ($1, $2, $3)`,
+        [aliceId, id, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"],
+      );
+    }
+
+    const expectedOrder = (
+      await admin.query<{ id: string; name: string }>(
+        `SELECT id, name FROM devices WHERE owner_id = $1
+         ORDER BY created_at DESC, id DESC`,
+        [aliceId],
+      )
+    ).rows;
+
+    async function collect(limit: number): Promise<string[]> {
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      for (;;) {
+        const url =
+          cursor === null
+            ? `/v1/devices?limit=${limit}`
+            : `/v1/devices?limit=${limit}&cursor=${encodeURIComponent(cursor)}`;
+        const res = await app.inject({
+          method: "GET",
+          url,
+          cookies: { sms_session: aliceSession },
+        });
+        expect(res.statusCode).toBe(200);
+        const body = res.json() as {
+          devices: Array<{ id: string; name: string }>;
+          next_cursor: string | null;
+        };
+        seen.push(...body.devices.map((d) => d.id));
+        if (!body.next_cursor) return seen;
+        cursor = body.next_cursor;
+      }
+    }
+
+    for (const limit of [1, 2]) {
+      const seen = await collect(limit);
+      expect(seen).toEqual(expectedOrder.map((r) => r.id));
+      expect(new Set(seen).size).toBe(ids.length);
+    }
+  });
+
+  it("GET /v1/messages keyset keeps sub-ms rows and same-ms id ties (STH-78)", async () => {
+    const deviceId = await seedDevice(aliceId, "µs-phone");
+    const stamps = [
+      "2026-06-01T08:00:00.123456+00",
+      "2026-06-01T08:00:00.123789+00",
+      "2026-06-01T08:00:00.123999+00",
+      "2026-06-01T08:00:00.500000+00",
+      "2026-06-01T08:00:00.500000+00",
+    ];
+    const ids: string[] = [];
+    for (let i = 0; i < stamps.length; i += 1) {
+      const ciphertext = await bodyCodec.encode(
+        {
+          ownerId: aliceId,
+          deviceId,
+          deviceMsgId: `us-${i}`,
+        },
+        `body-${i}`,
+      );
+      const id = await withOwner(appPool, aliceId, async (client) => {
+        const inserted = await client.query<{ id: string }>(
+          `INSERT INTO messages (
+             owner_id, device_id, device_msg_id, sender, body_ciphertext,
+             received_at, sim_slot, direction
+           ) VALUES ($1, $2, $3, $4, $5, $6::timestamptz, 0, 'inbound')
+           RETURNING id`,
+          [aliceId, deviceId, `us-${i}`, `+100${i}`, Buffer.from(ciphertext), stamps[i]],
+        );
+        return inserted.rows[0]!.id;
+      });
+      ids.push(id);
+    }
+
+    const expectedOrder = (
+      await admin.query<{ id: string }>(
+        `SELECT id FROM messages WHERE owner_id = $1 AND device_id = $2
+         ORDER BY received_at DESC, id DESC`,
+        [aliceId, deviceId],
+      )
+    ).rows;
+
+    async function collect(limit: number): Promise<string[]> {
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      for (;;) {
+        const url =
+          cursor === null
+            ? `/v1/messages?limit=${limit}&device_id=${deviceId}`
+            : `/v1/messages?limit=${limit}&device_id=${deviceId}&cursor=${encodeURIComponent(cursor)}`;
+        const res = await app.inject({
+          method: "GET",
+          url,
+          cookies: { sms_session: aliceSession },
+        });
+        expect(res.statusCode).toBe(200);
+        const body = res.json() as {
+          messages: Array<{ id: string }>;
+          next_cursor: string | null;
+        };
+        seen.push(...body.messages.map((m) => m.id));
+        if (!body.next_cursor) return seen;
+        cursor = body.next_cursor;
+      }
+    }
+
+    for (const limit of [1, 2]) {
+      const seen = await collect(limit);
+      expect(seen).toEqual(expectedOrder.map((r) => r.id));
+      expect(new Set(seen).size).toBe(ids.length);
+    }
+  });
+
+  it("GET /v1/devices and /v1/messages reject malformed cursors with 400 (STH-78)", async () => {
+    const sampleId = "00000000-0000-4000-8000-000000000099";
+    const encode = (payload: unknown) =>
+      Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+
+    const cases: Array<{ label: string; cursor: string }> = [
+      { label: "garbage base64", cursor: "!!!not-base64!!!" },
+      { label: "bad JSON", cursor: Buffer.from("{not-json", "utf8").toString("base64url") },
+      {
+        label: "huge year (t beyond max)",
+        cursor: encode({ t: Date.UTC(2200, 0, 1) * 1000 + 1, id: sampleId }),
+      },
+      { label: "negative year (t < 0)", cursor: encode({ t: -1, id: sampleId }) },
+      {
+        label: "non-UUID id",
+        cursor: encode({ t: Date.UTC(2026, 0, 1) * 1000, id: "not-a-uuid" }),
+      },
+      {
+        label: "extra fields",
+        cursor: encode({ t: Date.UTC(2026, 0, 1) * 1000, id: sampleId, extra: true }),
+      },
+    ];
+
+    for (const path of ["/v1/devices", "/v1/messages"] as const) {
+      for (const c of cases) {
+        const res = await app.inject({
+          method: "GET",
+          url: `${path}?cursor=${encodeURIComponent(c.cursor)}`,
+          cookies: { sms_session: aliceSession },
+        });
+        expect(res.statusCode, `${path} ${c.label}`).toBe(400);
+        const body = res.json() as { code: string; errors?: Array<{ path: string }> };
+        expect(body.code, `${path} ${c.label}`).toBe("invalid_request");
+        expect(
+          body.errors?.some((e) => e.path === "cursor"),
+          `${path} ${c.label}`,
+        ).toBe(true);
+      }
+    }
   });
 
   it("RLS: owner B cannot read/delete messages or rename/revoke devices (404)", async () => {

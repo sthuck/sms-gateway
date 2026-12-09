@@ -20,9 +20,16 @@ type MessageRow = {
   sender: string;
   body_ciphertext: Buffer;
   received_at: Date;
+  received_at_us: string | number | bigint;
   sim_slot: number | null;
   direction: MessageDirection;
 };
+
+function epochUs(value: string | number | bigint): number {
+  if (typeof value === "bigint") return Number(value);
+  if (typeof value === "number") return value;
+  return Number(value);
+}
 
 function mapMessageRow(row: MessageRow): MessageRecord {
   return {
@@ -33,10 +40,16 @@ function mapMessageRow(row: MessageRow): MessageRecord {
     sender: row.sender,
     bodyCiphertext: new Uint8Array(row.body_ciphertext),
     receivedAt: row.received_at,
+    receivedAtUs: epochUs(row.received_at_us),
     simSlot: row.sim_slot,
     direction: row.direction,
   };
 }
+
+const MESSAGE_SELECT = `id, owner_id, device_id, device_msg_id, sender, body_ciphertext,
+                  received_at,
+                  (EXTRACT(EPOCH FROM received_at) * 1000000)::bigint AS received_at_us,
+                  sim_slot, direction`;
 
 export class PgMessageRepository implements MessageRepository {
   constructor(
@@ -112,8 +125,7 @@ export class PgMessageRepository implements MessageRepository {
     return withDbInfra("message list recent failed", () =>
       withOwner(this.pool, ownerId, async (client) => {
         const { rows } = await client.query<MessageRow>(
-          `SELECT id, owner_id, device_id, device_msg_id, sender, body_ciphertext,
-                  received_at, sim_slot, direction
+          `SELECT ${MESSAGE_SELECT}
            FROM messages
            ORDER BY received_at DESC, id DESC
            LIMIT $1`,
@@ -147,17 +159,16 @@ export class PgMessageRepository implements MessageRepository {
           where.push(`received_at <= $${params.length}::timestamptz`);
         }
         if (input.cursor) {
-          params.push(input.cursor.receivedAt.toISOString(), input.cursor.id);
+          params.push(input.cursor.t, input.cursor.id);
           where.push(
-            `(received_at, id) < ($${params.length - 1}::timestamptz, $${params.length}::uuid)`,
+            `((EXTRACT(EPOCH FROM received_at) * 1000000)::bigint, id) < ($${params.length - 1}::bigint, $${params.length}::uuid)`,
           );
         }
 
         params.push(input.limit);
         const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
         const { rows } = await client.query<MessageRow>(
-          `SELECT id, owner_id, device_id, device_msg_id, sender, body_ciphertext,
-                  received_at, sim_slot, direction
+          `SELECT ${MESSAGE_SELECT}
            FROM messages
            ${whereSql}
            ORDER BY received_at DESC, id DESC
@@ -173,8 +184,7 @@ export class PgMessageRepository implements MessageRepository {
     return withDbInfra("message find failed", () =>
       withOwner(this.pool, ownerId, async (client) => {
         const { rows } = await client.query<MessageRow>(
-          `SELECT id, owner_id, device_id, device_msg_id, sender, body_ciphertext,
-                  received_at, sim_slot, direction
+          `SELECT ${MESSAGE_SELECT}
            FROM messages
            WHERE id = $1`,
           [messageId],
@@ -207,8 +217,7 @@ export class PgMessageRepository implements MessageRepository {
           afterClause = `WHERE id > $2`;
         }
         const { rows } = await client.query<MessageRow>(
-          `SELECT id, owner_id, device_id, device_msg_id, sender, body_ciphertext,
-                  received_at, sim_slot, direction
+          `SELECT ${MESSAGE_SELECT}
            FROM messages
            ${afterClause}
            ORDER BY id ASC

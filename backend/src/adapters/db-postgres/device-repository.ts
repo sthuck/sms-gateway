@@ -16,9 +16,16 @@ type DeviceListRow = {
   name: string;
   status: "active" | "revoked";
   created_at: Date;
+  created_at_us: string | number | bigint;
   last_seen_at: Date | null;
   revoked_at: Date | null;
 };
+
+function epochUs(value: string | number | bigint): number {
+  if (typeof value === "bigint") return Number(value);
+  if (typeof value === "number") return value;
+  return Number(value);
+}
 
 function mapDeviceListRow(row: DeviceListRow): DeviceListItem {
   return {
@@ -26,6 +33,7 @@ function mapDeviceListRow(row: DeviceListRow): DeviceListItem {
     name: row.name,
     status: row.status,
     createdAt: row.created_at,
+    createdAtUs: epochUs(row.created_at_us),
     lastSeenAt: row.last_seen_at,
     revokedAt: row.revoked_at,
   };
@@ -127,22 +135,24 @@ export class PgDeviceAuthRepository implements DeviceAuthRepository {
   list(input: {
     ownerId: string;
     limit: number;
-    cursor?: { createdAt: Date; id: string };
+    cursor?: { t: number; id: string };
   }): Promise<DeviceListItem[]> {
     return withDbInfra("device list failed", () =>
       withOwner(this.pool, input.ownerId, async (client) => {
         const params: unknown[] = [];
         const where: string[] = [];
         if (input.cursor) {
-          params.push(input.cursor.createdAt.toISOString(), input.cursor.id);
+          params.push(input.cursor.t, input.cursor.id);
           where.push(
-            `(d.created_at, d.id) < ($${params.length - 1}::timestamptz, $${params.length}::uuid)`,
+            `((EXTRACT(EPOCH FROM d.created_at) * 1000000)::bigint, d.id) < ($${params.length - 1}::bigint, $${params.length}::uuid)`,
           );
         }
         params.push(input.limit);
         const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
         const { rows } = await client.query<DeviceListRow>(
-          `SELECT d.id, d.name, d.status, d.created_at, d.last_seen_at, dc.revoked_at
+          `SELECT d.id, d.name, d.status, d.created_at,
+                  (EXTRACT(EPOCH FROM d.created_at) * 1000000)::bigint AS created_at_us,
+                  d.last_seen_at, dc.revoked_at
            FROM devices d
            LEFT JOIN device_credentials dc ON dc.device_id = d.id
            ${whereSql}
@@ -165,7 +175,9 @@ export class PgDeviceAuthRepository implements DeviceAuthRepository {
         if (!updated.rows[0]) return null;
 
         const { rows } = await client.query<DeviceListRow>(
-          `SELECT d.id, d.name, d.status, d.created_at, d.last_seen_at, dc.revoked_at
+          `SELECT d.id, d.name, d.status, d.created_at,
+                  (EXTRACT(EPOCH FROM d.created_at) * 1000000)::bigint AS created_at_us,
+                  d.last_seen_at, dc.revoked_at
            FROM devices d
            LEFT JOIN device_credentials dc ON dc.device_id = d.id
            WHERE d.id = $1`,

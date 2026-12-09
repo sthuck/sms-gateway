@@ -363,7 +363,7 @@ export class MemoryDeviceAuthRepository implements DeviceAuthRepository {
   async list(input: {
     ownerId: string;
     limit: number;
-    cursor?: { createdAt: Date; id: string };
+    cursor?: { t: number; id: string };
   }): Promise<DeviceListItem[]> {
     maybeFault(this.fault, "memory device list failed");
     let rows = [...this.byId.values()]
@@ -376,9 +376,9 @@ export class MemoryDeviceAuthRepository implements DeviceAuthRepository {
 
     if (input.cursor) {
       rows = rows.filter((r) => {
-        const t = r.createdAt.getTime() - input.cursor!.createdAt.getTime();
-        if (t < 0) return true;
-        if (t > 0) return false;
+        const us = r.createdAt.getTime() * 1000;
+        if (us < input.cursor!.t) return true;
+        if (us > input.cursor!.t) return false;
         return r.deviceId < input.cursor!.id;
       });
     }
@@ -388,6 +388,7 @@ export class MemoryDeviceAuthRepository implements DeviceAuthRepository {
       name: r.name,
       status: r.status,
       createdAt: r.createdAt,
+      createdAtUs: r.createdAt.getTime() * 1000,
       lastSeenAt: r.lastSeenAt,
       revokedAt: r.credentialRevokedAt,
     }));
@@ -403,6 +404,7 @@ export class MemoryDeviceAuthRepository implements DeviceAuthRepository {
       name: row.name,
       status: row.status,
       createdAt: row.createdAt,
+      createdAtUs: row.createdAt.getTime() * 1000,
       lastSeenAt: row.lastSeenAt,
       revokedAt: row.credentialRevokedAt,
     };
@@ -707,6 +709,7 @@ export class MemoryMessageRepository implements MessageRepository {
         sender: r.message.sender,
         bodyCiphertext: r.message.bodyCiphertext,
         receivedAt: r.message.receivedAt,
+        receivedAtUs: r.message.receivedAt.getTime() * 1000,
         simSlot: r.message.simSlot,
         direction: r.message.direction,
       }));
@@ -734,9 +737,8 @@ export class MemoryMessageRepository implements MessageRepository {
 
     if (input.cursor) {
       rows = rows.filter((r) => {
-        const t = r.receivedAt.getTime() - input.cursor!.receivedAt.getTime();
-        if (t < 0) return true;
-        if (t > 0) return false;
+        if (r.receivedAtUs < input.cursor!.t) return true;
+        if (r.receivedAtUs > input.cursor!.t) return false;
         return r.id < input.cursor!.id;
       });
     }
@@ -756,6 +758,7 @@ export class MemoryMessageRepository implements MessageRepository {
           sender: r.message.sender,
           bodyCiphertext: r.message.bodyCiphertext,
           receivedAt: r.message.receivedAt,
+          receivedAtUs: r.message.receivedAt.getTime() * 1000,
           simSlot: r.message.simSlot,
           direction: r.message.direction,
         };
@@ -791,6 +794,7 @@ export class MemoryMessageRepository implements MessageRepository {
         sender: r.message.sender,
         bodyCiphertext: r.message.bodyCiphertext,
         receivedAt: r.message.receivedAt,
+        receivedAtUs: r.message.receivedAt.getTime() * 1000,
         simSlot: r.message.simSlot,
         direction: r.message.direction,
       }))
@@ -814,7 +818,7 @@ export class MemoryMessageRepository implements MessageRepository {
   }
 
   /** Test helper: seed a message without going through upsertBatch. */
-  seed(record: MessageRecord): void {
+  seed(record: Omit<MessageRecord, "receivedAtUs"> & { receivedAtUs?: number }): void {
     const deviceMsgId = record.deviceMsgId || `seed-${record.id}`;
     this.rows.set(`${record.deviceId}:${deviceMsgId}`, {
       id: record.id,

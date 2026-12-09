@@ -52,6 +52,7 @@ export type OwnerMessageDto = {
   sender: string;
   body: string;
   receivedAt: Date;
+  receivedAtUs: number;
   deviceId: string;
   simSlot: number | null;
   direction: MessageDirection;
@@ -170,17 +171,17 @@ export class ListMessages {
       if (hasMore) {
         if (page.length > 0 && hasMoreMatches) {
           const last = page[page.length - 1]!;
-          nextCursor = encodeMessageCursor({ receivedAt: last.receivedAt, id: last.id });
+          nextCursor = encodeMessageCursor({ t: last.receivedAtUs, id: last.id });
         } else if (hitCap && lastScanned) {
           // Continue past the scanned window so the client can resume without
           // re-decrypting the same candidates (never 5xx on the cost cap).
           nextCursor = encodeMessageCursor({
-            receivedAt: lastScanned.receivedAt,
+            t: lastScanned.receivedAtUs,
             id: lastScanned.id,
           });
         } else if (page.length > 0) {
           const last = page[page.length - 1]!;
-          nextCursor = encodeMessageCursor({ receivedAt: last.receivedAt, id: last.id });
+          nextCursor = encodeMessageCursor({ t: last.receivedAtUs, id: last.id });
         }
       }
 
@@ -211,6 +212,7 @@ function toDto(row: MessageRecord, body: string): OwnerMessageDto {
     sender: row.sender,
     body,
     receivedAt: row.receivedAt,
+    receivedAtUs: row.receivedAtUs,
     deviceId: row.deviceId,
     simSlot: row.simSlot,
     direction: row.direction,
