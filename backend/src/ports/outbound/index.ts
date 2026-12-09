@@ -65,3 +65,15 @@ export type {
   OwnerAccessTokenRepository,
 } from "./owner-access-token-repository.js";
 export type { AppendAuditInput, AuditActorType, AuditRepository } from "./audit-repository.js";
+export type {
+  DeleteSenderAiOptoutAudit,
+  DeleteSenderAiOptoutResult,
+  InsertSenderAiOptoutInput,
+  InsertSenderAiOptoutResult,
+  SenderAiOptoutRepository,
+} from "./sender-ai-optout-repository.js";
+export {
+  NoopClassifierClient,
+  type ClassifierClient,
+  type ClassifierClientInput,
+} from "./classifier-client.js";

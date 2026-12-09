@@ -151,3 +151,23 @@ export {
   type ClassifyMessageResult,
   type SkippedStream,
 } from "./classify-message.js";
+export {
+  CreateAiOptout,
+  type CreateAiOptoutDeps,
+  type CreateAiOptoutInput,
+} from "./create-ai-optout.js";
+export { ListAiOptouts, type ListAiOptoutsDeps } from "./list-ai-optouts.js";
+export {
+  DeleteAiOptout,
+  type DeleteAiOptoutDeps,
+  type DeleteAiOptoutInput,
+} from "./delete-ai-optout.js";
+export {
+  PrepareForClassifier,
+  RunClassifierGated,
+  type PrepareForClassifierDeps,
+  type PrepareForClassifierInput,
+  type RunClassifierGatedDeps,
+  type RunClassifierGatedInput,
+  type RunClassifierGatedResult,
+} from "./prepare-for-classifier.js";

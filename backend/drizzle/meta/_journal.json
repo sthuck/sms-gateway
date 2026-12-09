@@ -85,6 +85,13 @@
       "when": 1796806289403,
       "tag": "0011_shared_stream_page_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796831834315,
+      "tag": "0012_sender_ai_optout_normalized",
+      "breakpoints": true
     }
   ]
 }

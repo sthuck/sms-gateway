@@ -9,6 +9,7 @@ import {
   PgPairingCodeRepository,
   PgPairRateLimiter,
   PgReplayCache,
+  PgSenderAiOptoutRepository,
   PgSessionRepository,
   PgShareRepository,
   PgStreamRepository,
@@ -27,6 +28,7 @@ import {
   MemoryQueuePublisher,
   MemoryReplayCache,
   MemorySessionRepository,
+  MemorySenderAiOptoutRepository,
   MemoryShareRepository,
   MemoryStreamRepository,
   MemoryUserRepository,
@@ -630,6 +632,44 @@ describe("outbound port contracts (null = not found; infra throws Infrastructure
           order: "sequence",
         }),
       ).rejects.toBeInstanceOf(InfrastructureError);
+    });
+
+    it("SenderAiOptoutRepository: missing delete → missing; infra throws", async () => {
+      const mem = new MemorySenderAiOptoutRepository();
+      await expect(
+        mem.delete(OWNER, "00000000-0000-4000-8000-000000000099", { actorId: OWNER }),
+      ).resolves.toBe("missing");
+      mem.fault.throwInfra = true;
+      await expect(
+        mem.insert({
+          id: OWNER,
+          ownerId: OWNER,
+          pattern: "x",
+          normalized: "x",
+          audit: { actorId: OWNER },
+        }),
+      ).rejects.toBeInstanceOf(InfrastructureError);
+
+      const exploding = {
+        connect: async () => {
+          throw new Error("boom");
+        },
+      } as unknown as Pool;
+      const broken = new PgSenderAiOptoutRepository(exploding);
+      await expect(
+        broken.insert({
+          id: OWNER,
+          ownerId: OWNER,
+          pattern: "x",
+          normalized: "x",
+          audit: { actorId: OWNER },
+        }),
+      ).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(broken.list(OWNER)).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(broken.listNormalized(OWNER)).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(broken.delete(OWNER, OWNER, { actorId: OWNER })).rejects.toBeInstanceOf(
+        InfrastructureError,
+      );
     });
   });
 });

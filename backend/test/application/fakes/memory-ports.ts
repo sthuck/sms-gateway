@@ -62,6 +62,15 @@ import {
   MAX_SHARES_PER_STREAM,
   ShareError,
 } from "../../../src/domain/share/index.js";
+import { MAX_AI_OPTOUTS_PER_OWNER } from "../../../src/domain/ai/index.js";
+import type { SenderAiOptout } from "../../../src/domain/ai/types.js";
+import type {
+  DeleteSenderAiOptoutAudit,
+  DeleteSenderAiOptoutResult,
+  InsertSenderAiOptoutInput,
+  InsertSenderAiOptoutResult,
+  SenderAiOptoutRepository,
+} from "../../../src/ports/outbound/sender-ai-optout-repository.js";
 import type {
   IncomingShare,
   SharedStreamListEntry,
@@ -1517,5 +1526,56 @@ export class MemoryShareRepository implements ShareRepository {
       ownerDisplayName: meta?.ownerDisplayName ?? null,
       ownerEmail: meta?.ownerEmail ?? "",
     };
+  }
+}
+
+export class MemorySenderAiOptoutRepository implements SenderAiOptoutRepository {
+  fault: FaultSwitch = { throwInfra: false };
+  readonly rows: SenderAiOptout[] = [];
+  readonly audits: string[] = [];
+
+  async insert(input: InsertSenderAiOptoutInput): Promise<InsertSenderAiOptoutResult> {
+    maybeFault(this.fault, "memory sender AI opt-out insert failed");
+    const owned = this.rows.filter((r) => r.ownerId === input.ownerId);
+    if (owned.length >= MAX_AI_OPTOUTS_PER_OWNER) return { outcome: "limit_exceeded" };
+    if (owned.some((r) => r.normalized === input.normalized)) return { outcome: "duplicate" };
+    const row: SenderAiOptout = {
+      id: input.id,
+      ownerId: input.ownerId,
+      pattern: input.pattern,
+      normalized: input.normalized,
+      createdAt: new Date(),
+    };
+    this.rows.push(row);
+    this.audits.push("ai_optout.create");
+    return { outcome: "created", optout: row };
+  }
+
+  async list(ownerId: string): Promise<SenderAiOptout[]> {
+    maybeFault(this.fault, "memory sender AI opt-out list failed");
+    return this.rows
+      .filter((r) => r.ownerId === ownerId)
+      .slice()
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
+  }
+
+  async delete(
+    ownerId: string,
+    id: string,
+    _audit: DeleteSenderAiOptoutAudit,
+  ): Promise<DeleteSenderAiOptoutResult> {
+    maybeFault(this.fault, "memory sender AI opt-out delete failed");
+    const idx = this.rows.findIndex((r) => r.ownerId === ownerId && r.id === id);
+    if (idx < 0) return "missing";
+    this.rows.splice(idx, 1);
+    this.audits.push("ai_optout.delete");
+    return "deleted";
+  }
+
+  async listNormalized(ownerId: string): Promise<Array<{ normalized: string }>> {
+    maybeFault(this.fault, "memory sender AI opt-out listNormalized failed");
+    return this.rows
+      .filter((r) => r.ownerId === ownerId)
+      .map((r) => ({ normalized: r.normalized }));
   }
 }

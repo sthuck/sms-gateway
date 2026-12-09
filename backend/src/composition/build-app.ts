@@ -15,10 +15,13 @@ import {
   pairingCodeRoutes,
   rawBodyPlugin,
   sendProblem,
+  aiOptoutPlugin,
+  aiOptoutRoutes,
   streamPlugin,
   streamRoutes,
   tokenRoutes,
   webStaticPlugin,
+  type AiOptoutUseCases,
   type AuthPluginOptions,
   type DeviceUseCases,
   type StreamUseCases,
@@ -27,6 +30,7 @@ import type { DeviceAuthConfig } from "../adapters/device-crypto/config.js";
 import type { IngestConfig } from "../adapters/ingest/index.js";
 import type { BodyCodec } from "../ports/outbound/body-codec.js";
 import type { QueuePublisher } from "../ports/outbound/queue-publisher.js";
+import { buildAiOptoutStack } from "./build-ai-optout.js";
 import { buildAuthStack } from "./build-auth.js";
 import { buildDeviceStack } from "./build-device.js";
 import { buildEncryptionStack } from "./build-encryption.js";
@@ -38,6 +42,7 @@ export type BuildAppOptions = {
   deviceAuth?: DeviceAuthConfig | null;
   deviceUseCases?: DeviceUseCases | null;
   streamUseCases?: StreamUseCases | null;
+  aiOptoutUseCases?: AiOptoutUseCases | null;
   queuePublisher?: QueuePublisher | null;
   ingest?: IngestConfig;
   /** Override body codec (tests). When omitted, built from encryption config. */
@@ -185,6 +190,16 @@ export async function buildApp(
     useCases: options.streamUseCases !== undefined ? options.streamUseCases : streamStack.useCases,
   });
 
+  const ingestConfig = options.ingest ?? config.ingest;
+  const aiOptoutStack = buildAiOptoutStack({
+    pool,
+    defaultRegion: ingestConfig.defaultPhoneRegion,
+  });
+  await app.register(aiOptoutPlugin, {
+    useCases:
+      options.aiOptoutUseCases !== undefined ? options.aiOptoutUseCases : aiOptoutStack.useCases,
+  });
+
   app.setErrorHandler((err, request, reply) => {
     const statusCode =
       typeof err === "object" && err && "statusCode" in err
@@ -215,6 +230,7 @@ export async function buildApp(
   await app.register(messageRoutes);
   await app.register(streamRoutes);
   await app.register(tokenRoutes);
+  await app.register(aiOptoutRoutes);
 
   const webDistDir = options.webDistDir !== undefined ? options.webDistDir : config.webDistDir;
   if (webDistDir) {
