@@ -633,8 +633,8 @@ paths:
       summary: List messages belonging to a stream
       description: |
         Owner view of messages linked via `stream_membership`. Cursor pagination
-        is opaque and ordered by `received_at` descending then `id`. Other
-        owners' streams return `404 not_found` (RLS).
+        on `(received_at, id)` descending (opaque keyset `cursor`, microsecond
+        precision). Other owners' streams return `404 not_found` (RLS).
       security:
         - sessionCookie: []
         - bearerJwt: []

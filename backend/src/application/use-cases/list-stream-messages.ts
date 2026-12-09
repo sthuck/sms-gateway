@@ -105,9 +105,7 @@ export class ListStreamMessages {
       const slice = hasMore ? page.slice(0, limit) : page;
       const last = slice[slice.length - 1];
       const nextCursor =
-        hasMore && last
-          ? encodeStreamMessageCursor({ receivedAt: last.receivedAt, id: last.id })
-          : null;
+        hasMore && last ? encodeStreamMessageCursor({ t: last.receivedAtUs, id: last.id }) : null;
 
       const messages: StreamMessageDto[] = [];
       for (const row of slice) {

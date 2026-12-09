@@ -24,6 +24,8 @@ export type StreamMessageRecord = {
   sender: string;
   bodyCiphertext: Uint8Array;
   receivedAt: Date;
+  /** `received_at` as epoch microseconds (full Postgres precision for keyset cursors). */
+  receivedAtUs: number;
   deviceId: string;
   deviceMsgId: string;
   simSlot: number | null;

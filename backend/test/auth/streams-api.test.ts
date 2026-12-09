@@ -529,6 +529,160 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
     expectAuthProblem(userApi, "/v1/streams/{id}/messages", "get", bobGet, 404);
   });
 
+  it("GET /v1/streams/{id}/messages keyset keeps sub-ms rows and same-ms id ties (STH-79)", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/v1/streams",
+      headers: aliceHeaders(),
+      payload: { name: "µs membership", mode: "rules", rules_json: [] },
+    });
+    const streamId = (created.json() as { id: string }).id;
+
+    const deviceId = (
+      await admin.query<{ id: string }>(`SELECT id FROM devices WHERE owner_id = $1 LIMIT 1`, [
+        aliceId,
+      ])
+    ).rows[0]?.id;
+    const ensuredDevice =
+      deviceId ??
+      (
+        await admin.query<{ id: string }>(
+          `INSERT INTO devices (owner_id, name, platform_info, status)
+           VALUES ($1, 'µs stream phone', '{}'::jsonb, 'active') RETURNING id`,
+          [aliceId],
+        )
+      ).rows[0]!.id;
+
+    const stamps = [
+      "2026-07-01T09:00:00.123456+00",
+      "2026-07-01T09:00:00.123789+00",
+      "2026-07-01T09:00:00.123999+00",
+      "2026-07-01T09:00:00.500000+00",
+      "2026-07-01T09:00:00.500000+00",
+    ];
+    const ids: string[] = [];
+    await withOwner(appPool, aliceId, async (client) => {
+      for (let i = 0; i < stamps.length; i += 1) {
+        const inserted = await client.query<{ id: string }>(
+          `INSERT INTO messages (
+             owner_id, device_id, device_msg_id, sender, body_ciphertext,
+             received_at, sim_slot, direction
+           ) VALUES ($1, $2, $3, $4, $5, $6::timestamptz, 0, 'inbound')
+           RETURNING id`,
+          [
+            aliceId,
+            ensuredDevice,
+            `stream-us-${i}`,
+            `+200${i}`,
+            Buffer.from(`stream-us-${i}`, "utf8"),
+            stamps[i],
+          ],
+        );
+        const id = inserted.rows[0]!.id;
+        ids.push(id);
+        await client.query(
+          `INSERT INTO stream_membership (
+             stream_id, message_id, owner_id, matched_by, confidence, stream_version
+           ) VALUES ($1, $2, $3, 'rule', 1.0, 1)`,
+          [streamId, id, aliceId],
+        );
+      }
+    });
+
+    const expectedOrder = (
+      await admin.query<{ id: string }>(
+        `SELECT m.id
+         FROM stream_membership sm
+         INNER JOIN messages m ON m.id = sm.message_id
+         WHERE sm.stream_id = $1
+         ORDER BY m.received_at DESC, m.id DESC`,
+        [streamId],
+      )
+    ).rows;
+
+    async function collect(limit: number): Promise<string[]> {
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      const maxPages = ids.length + 2;
+      for (let page = 0; page < maxPages; page += 1) {
+        const url =
+          cursor === null
+            ? `/v1/streams/${streamId}/messages?limit=${limit}`
+            : `/v1/streams/${streamId}/messages?limit=${limit}&cursor=${encodeURIComponent(cursor)}`;
+        const res = await app.inject({
+          method: "GET",
+          url,
+          cookies: { sms_session: aliceSession },
+        });
+        expect(res.statusCode).toBe(200);
+        const body = res.json() as {
+          messages: Array<{ id: string }>;
+          next_cursor: string | null;
+        };
+        seen.push(...body.messages.map((m) => m.id));
+        if (!body.next_cursor) return seen;
+        cursor = body.next_cursor;
+      }
+      throw new Error(`pagination exceeded ${maxPages} pages for limit=${limit}`);
+    }
+
+    for (const limit of [1, 2]) {
+      const seen = await collect(limit);
+      expect(seen).toEqual(expectedOrder.map((r) => r.id));
+      expect(new Set(seen).size).toBe(ids.length);
+    }
+  });
+
+  it("GET /v1/streams/{id}/messages rejects malformed cursors with 400 (STH-79)", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/v1/streams",
+      headers: aliceHeaders(),
+      payload: { name: "bad cursor", mode: "rules", rules_json: [] },
+    });
+    const streamId = (created.json() as { id: string }).id;
+    const sampleId = "00000000-0000-4000-8000-000000000099";
+    const encode = (payload: unknown) =>
+      Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+
+    const cases: Array<{ label: string; cursor: string }> = [
+      { label: "garbage base64", cursor: "!!!not-base64!!!" },
+      {
+        label: "legacy ISO cursor",
+        cursor: Buffer.from("2026-01-01T00:00:00.000Z_" + sampleId, "utf8").toString("base64url"),
+      },
+      { label: "bad JSON", cursor: Buffer.from("{not-json", "utf8").toString("base64url") },
+      {
+        label: "huge year (t beyond max)",
+        cursor: encode({ t: Date.UTC(2200, 0, 1) * 1000 + 1, id: sampleId }),
+      },
+      { label: "negative year (t < 0)", cursor: encode({ t: -1, id: sampleId }) },
+      {
+        label: "non-UUID id",
+        cursor: encode({ t: Date.UTC(2026, 0, 1) * 1000, id: "not-a-uuid" }),
+      },
+      {
+        label: "extra fields",
+        cursor: encode({ t: Date.UTC(2026, 0, 1) * 1000, id: sampleId, extra: true }),
+      },
+    ];
+
+    for (const c of cases) {
+      const res = await app.inject({
+        method: "GET",
+        url: `/v1/streams/${streamId}/messages?cursor=${encodeURIComponent(c.cursor)}`,
+        cookies: { sms_session: aliceSession },
+      });
+      expect(res.statusCode, c.label).toBe(400);
+      const body = res.json() as { code: string; errors?: Array<{ path: string }> };
+      expect(body.code, c.label).toBe("invalid_request");
+      expect(
+        body.errors?.some((e) => e.path === "cursor"),
+        c.label,
+      ).toBe(true);
+    }
+  });
+
   it("preview requires auth", async () => {
     const res = await app.inject({
       method: "POST",
