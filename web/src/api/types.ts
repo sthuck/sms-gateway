@@ -131,6 +131,8 @@ export type Stream = {
   backfill_status: StreamBackfillStatus;
   created_at: string;
   updated_at: string;
+  /** `true` for a stream shared with the caller (Phase 7); omitted/false for own streams. */
+  shared?: boolean;
 };
 
 export type StreamList = {
@@ -188,4 +190,26 @@ export type StreamMessageList = {
   messages: StreamMessage[];
   next_cursor: string | null;
   limit: number;
+};
+
+export type ShareStatus = "pending" | "active" | "declined" | "revoked";
+
+export type StreamShare = {
+  id: string;
+  stream_id: string;
+  invitee_email: string;
+  status: ShareStatus;
+  invited_at: string;
+  expires_at: string;
+  accepted_at: string | null;
+  ended_at: string | null;
+  last_read_at: string | null;
+};
+
+export type StreamShareList = {
+  shares: StreamShare[];
+};
+
+export type CreateStreamShareRequest = {
+  email: string;
 };

@@ -9,11 +9,16 @@
  *
  * VITE_STREAMS_AI_ENABLED: "true" reveals the AI / hybrid stream mode placeholder in the stream
  * builder. Off by default; AI classification is not implemented server-side yet.
+ *
+ * VITE_STREAM_SHARING_ENABLED: "true" shows the stream sharing UI (Share dialog, share list,
+ * rule-editor banner) and calls the owner share endpoints. Off by default until the backend
+ * share endpoints (STH-70) are deployed; with it off, no share endpoint is ever called.
  */
 export const config = {
   apiBaseUrl: (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, ""),
   apkDownloadUrl: import.meta.env.VITE_APK_DOWNLOAD_URL?.trim() || null,
   pairingPollIntervalMs: 2500,
+  streamSharingEnabled: import.meta.env.VITE_STREAM_SHARING_ENABLED?.trim() === "true",
   streamsAiEnabled: import.meta.env.VITE_STREAMS_AI_ENABLED?.trim() === "true",
   streamPreviewDebounceMs: 350,
   streamPreviewLimit: 200,

@@ -1,13 +1,14 @@
 import { Link, useLoaderData } from "react-router-dom";
 import { BackfillPollNotice } from "../streams/components/BackfillPollNotice";
 import { DeleteStreamButton } from "../streams/components/DeleteStreamButton";
+import { ShareSection } from "../streams/components/ShareSection";
 import { StreamMessagesSection } from "../streams/components/StreamMessagesSection";
 import { StreamSummary } from "../streams/components/StreamSummary";
 import type { StreamDetailData } from "../streams/loaders";
 import { useStreamStatus } from "../streams/use-stream-status";
 
 export function StreamDetailPage() {
-  const { stream: loaded, messages } = useLoaderData() as StreamDetailData;
+  const { stream: loaded, messages, shares } = useLoaderData() as StreamDetailData;
   const { stream, gone, stalled, lastPollFailed, resume } = useStreamStatus(loaded);
   return (
     <main className="page">
@@ -30,6 +31,7 @@ export function StreamDetailPage() {
         onResume={resume}
       />
       <StreamSummary stream={stream} />
+      {shares ? <ShareSection stream={stream} shares={shares} /> : null}
       <StreamMessagesSection streamId={stream.id} firstPage={messages} />
     </main>
   );

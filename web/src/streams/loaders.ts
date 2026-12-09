@@ -9,6 +9,7 @@ import type {
   Stream,
   StreamList,
   StreamMessageList,
+  StreamShare,
 } from "../api/types";
 import { config } from "../config";
 import { fetchAllDevices } from "../devices/fetch-all";
@@ -18,11 +19,13 @@ import {
   getStream,
   getStreamMessages,
   listStreams,
+  listStreamShares,
   patchStream,
   previewStream,
 } from "./api";
 import { failureMessage, isUnauthorized } from "./failure";
 import { hasIncompleteRules } from "./rules";
+import { activeShareCount } from "./shares";
 import { buildPreviewBody, draftFromStream } from "./stream-body";
 
 type Client = Pick<ApiClient, "get" | "post" | "patch" | "delete">;
@@ -33,12 +36,19 @@ export type StreamBuilderData = {
   stream: Stream | null;
   devices: OwnerDevice[];
   initialPreview: PreviewStreamResponse | null;
+  /** Active shares of the stream; `null` when sharing is off or the count is unavailable. */
+  activeShareCount: number | null;
 };
 
 export type StreamDetailData = {
   stream: Stream;
   messages: StreamMessageList;
+  /** `null` when sharing is disabled or the stream is not owned by the caller. */
+  shares: FetchOutcome<StreamShare[]> | null;
 };
+
+/** Build-time feature switches, injected so loaders never read global config. */
+export type StreamLoaderOptions = { sharingEnabled: boolean };
 
 /** Result of a fetcher-driven read; failures are data so they never replace the whole page. */
 export type FetchOutcome<T> =
@@ -55,15 +65,25 @@ function requireId(params: LoaderFunctionArgs["params"]): string {
 export const streamsListLoader = (api: Client) => (): Promise<StreamsListData> => listStreams(api);
 
 export const streamBuilderLoader =
-  (api: Client) =>
+  (api: Client, { sharingEnabled }: StreamLoaderOptions) =>
   async ({ params, request }: LoaderFunctionArgs): Promise<StreamBuilderData> => {
     const devicesRequest = fetchAllDevices(api).catch(() => [] as OwnerDevice[]);
+    const sharesRequest =
+      sharingEnabled && params.streamId
+        ? settle(() => listShares(api, params.streamId as string))
+        : Promise.resolve(null);
     const stream = params.streamId ? await getStream(api, params.streamId) : null;
-    const [devices, initialPreview] = await Promise.all([
+    const [devices, initialPreview, shares] = await Promise.all([
       devicesRequest,
       loadInitialPreview(api, stream, request.signal),
+      sharesRequest,
     ]);
-    return { stream, devices, initialPreview };
+    return {
+      stream,
+      devices,
+      initialPreview,
+      activeShareCount: shares?.ok ? activeShareCount(shares.data) : null,
+    };
   };
 
 async function loadInitialPreview(
@@ -85,12 +105,26 @@ async function loadInitialPreview(
   }
 }
 
+async function listShares(api: Client, streamId: string): Promise<StreamShare[]> {
+  return (await listStreamShares(api, streamId)).shares;
+}
+
 export const streamDetailLoader =
-  (api: Client) =>
+  (api: Client, { sharingEnabled }: StreamLoaderOptions) =>
   async ({ params }: LoaderFunctionArgs): Promise<StreamDetailData> => {
     const id = requireId(params);
-    const [stream, messages] = await Promise.all([getStream(api, id), getStreamMessages(api, id)]);
-    return { stream, messages };
+    const streamRequest = getStream(api, id);
+    const messagesRequest = getStreamMessages(api, id);
+    // Only the owner can list shares, so this waits for the stream to know who owns it.
+    const sharesRequest = streamRequest.then((stream) =>
+      sharingEnabled && !stream.shared ? settle(() => listShares(api, id)) : null,
+    );
+    const [stream, messages, shares] = await Promise.all([
+      streamRequest,
+      messagesRequest,
+      sharesRequest,
+    ]);
+    return { stream, messages, shares };
   };
 
 /** Everything except 401 becomes data, so one failed poll or fetch never replaces the page. */
@@ -116,9 +150,7 @@ export const streamStatusLoader =
   ({ params }: LoaderFunctionArgs): Promise<FetchOutcome<Stream>> =>
     settle(() => getStream(api, requireId(params)));
 
-async function runMutation(
-  mutate: () => Promise<Response>,
-): Promise<Response | StreamActionFailure> {
+export async function runMutation<T>(mutate: () => Promise<T>): Promise<T | StreamActionFailure> {
   try {
     return await mutate();
   } catch (error) {
