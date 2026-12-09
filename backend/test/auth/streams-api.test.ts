@@ -131,6 +131,9 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
         inviteStreamShare: null,
         listStreamShares: null,
         revokeStreamShare: null,
+        listIncomingShares: null,
+        respondStreamShare: null,
+        leaveStreamShare: null,
       },
     });
     await app.ready();

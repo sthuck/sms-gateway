@@ -7,6 +7,7 @@ import type { IdGenerator } from "../../ports/outbound/id-generator.js";
 import type { IdentityRepository } from "../../ports/outbound/identity-repository.js";
 import type { OidcProvider } from "../../ports/outbound/oidc-provider.js";
 import type { SessionRepository } from "../../ports/outbound/session-repository.js";
+import type { ShareRepository } from "../../ports/outbound/share-repository.js";
 import type { TokenHasher } from "../../ports/outbound/token-hasher.js";
 import type { UserRepository } from "../../ports/outbound/user-repository.js";
 
@@ -25,6 +26,13 @@ export type CompleteLoginDeps = {
   hasher: TokenHasher;
   clock: Clock;
   config: CompleteLoginConfig;
+  /** Optional: bind unbound pending invites whose invitee_email matches (STH-71). */
+  shares?: ShareRepository | null;
+  /**
+   * Optional warn sink for claim failures. Must never receive the account email.
+   * Claim failures must not break login.
+   */
+  logWarn?: ((message: string, meta: { err: string; ownerId: string }) => void) | null;
 };
 
 export class CompleteLogin {
@@ -66,6 +74,8 @@ export class CompleteLogin {
       expiresAt,
     });
 
+    await this.claimPendingShares(user.ownerId, result.claims.email);
+
     return {
       sessionId,
       csrfToken,
@@ -73,6 +83,19 @@ export class CompleteLogin {
       ownerId: user.ownerId,
       redirectTo: this.deps.config.publicBaseUrl ?? "/",
     };
+  }
+
+  private async claimPendingShares(viewerId: string, accountEmail: string): Promise<void> {
+    const shares = this.deps.shares;
+    if (!shares) return;
+    try {
+      await shares.claimPending({ viewerId, accountEmail });
+    } catch (err) {
+      this.deps.logWarn?.("claim pending shares failed", {
+        err: err instanceof Error ? err.message : String(err),
+        ownerId: viewerId,
+      });
+    }
   }
 
   private async findOrProvisionUser(

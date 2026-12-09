@@ -32,7 +32,7 @@ info:
     yet implemented. `x-planned-pat: STH-NN` marks a documented `bearerAuth`
     alternative that is not live yet (session/JWT still work). Contract
     tests skip those until the named ticket lands.
-  version: 0.11.0
+  version: 0.12.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -909,9 +909,11 @@ paths:
         `pending`, computed timestamps) and **omits `id`** so a fresh create
         cannot be distinguished from a duplicate live share. Self-invite is
         rejected (`400`). Caps: 10 shares per stream (pending + active), 25
-        pending per owner, 20 invites/hour. Session or OIDC JWT only (CSRF on
-        this write); PATs receive `403`. Audit: `share.invite`. No outbound
-        email is sent in v1.
+        pending per owner, 20 invites/hour. The per-stream, pending-owner, and
+        hourly caps also apply to duplicate (same-email) invite attempts, so a
+        duplicate can receive `429` when a cap is already exhausted. Session or
+        OIDC JWT only (CSRF on this write); PATs receive `403`. Audit:
+        `share.invite`. No outbound email is sent in v1.
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -937,7 +939,10 @@ paths:
           description: |
             Invite created or an equivalent live share already covered this
             stream/email/grantee. Always `pending` and identical either way;
-            `id` is omitted so the stored row cannot leak.
+            `id` is omitted so the stored row cannot leak. Caps are evaluated
+            before email dedupe, so a duplicate (same-email) invite that arrives
+            when the per-stream, pending-owner, or hourly cap is already full
+            receives `429` instead of this uniform `201`.
           content:
             application/json:
               schema:
@@ -1005,7 +1010,6 @@ paths:
     get:
       operationId: listIncomingShares
       tags: [Shares]
-      x-planned: STH-71
       summary: List invites and shares for the authenticated grantee
       description: |
         Pending invites (including those claimed at login by matching account
@@ -1045,13 +1049,12 @@ paths:
     post:
       operationId: acceptShare
       tags: [Shares]
-      x-planned: STH-71
       summary: Accept a pending share invite
       description: |
         Sets status `active` and `accepted_at`. Only the claimed grantee may
         accept; expired, foreign, declined, revoked, and unknown ids return
         the same `404`. Session or OIDC JWT only (CSRF); PATs receive `403`.
-        Audit: `share.accept`.
+        Audit: `share.accept` (owner's audit log).
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -1093,12 +1096,11 @@ paths:
     post:
       operationId: declineShare
       tags: [Shares]
-      x-planned: STH-71
       summary: Decline a pending share invite
       description: |
         Sets status `declined` and `ended_at`. Uniform `404` for
         non-accessible ids. Session or OIDC JWT only (CSRF); PATs receive
-        `403`. Audit: `share.decline`.
+        `403`. Audit: `share.decline` (owner's audit log).
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -1140,13 +1142,12 @@ paths:
     delete:
       operationId: leaveShare
       tags: [Shares]
-      x-planned: STH-71
       summary: Leave an active share
       description: |
         Grantee ends an `active` share (status `revoked`, `ended_by` = grantee).
-        Idempotent `204` when already ended. Uniform `404` for non-accessible
-        ids. Session or OIDC JWT only (CSRF); PATs receive `403`. Audit:
-        `share.leave`.
+        Already ended, pending, foreign, and unknown ids return the same
+        uniform `404`. Session or OIDC JWT only (CSRF); PATs receive `403`.
+        Audit: `share.leave` (owner's audit log).
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -2138,7 +2139,11 @@ components:
                 code: forbidden
                 retryable: false
     RateLimited:
-      description: Invite or shared-read rate limit exceeded
+      description: |
+        Invite or shared-read rate limit exceeded. For
+        `POST /v1/streams/{id}/shares`, the per-stream, pending-owner, and hourly
+        caps also apply to duplicate (same-email) invites, so a duplicate can
+        receive `429`.
       content:
         application/problem+json:
           schema:

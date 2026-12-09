@@ -5,10 +5,13 @@ import type {
   DeleteStream,
   GetStream,
   InviteStreamShare,
+  LeaveStreamShare,
+  ListIncomingShares,
   ListStreamMessages,
   ListStreamShares,
   ListStreams,
   PreviewStream,
+  RespondStreamShare,
   RevokeStreamShare,
   UpdateStream,
 } from "../../application/use-cases/index.js";
@@ -28,6 +31,9 @@ export type StreamUseCases = {
   inviteStreamShare: InviteStreamShare | null;
   listStreamShares: ListStreamShares | null;
   revokeStreamShare: RevokeStreamShare | null;
+  listIncomingShares: ListIncomingShares | null;
+  respondStreamShare: RespondStreamShare | null;
+  leaveStreamShare: LeaveStreamShare | null;
 };
 
 declare module "fastify" {

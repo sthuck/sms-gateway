@@ -4,7 +4,7 @@ import type { Stream } from "../../domain/stream/types.js";
 import { STREAM_MODES } from "../../domain/stream/types.js";
 import { StreamError } from "../../domain/stream/errors.js";
 import { ShareError } from "../../domain/share/index.js";
-import type { StreamShare } from "../../domain/share/types.js";
+import type { IncomingShare, StreamShare } from "../../domain/share/types.js";
 import {
   DecryptionError,
   InfrastructureError,
@@ -37,6 +37,22 @@ function toShareDto(share: StreamShare) {
     accepted_at: share.acceptedAt ? share.acceptedAt.toISOString() : null,
     ended_at: share.endedAt ? share.endedAt.toISOString() : null,
     last_read_at: share.lastReadAt ? share.lastReadAt.toISOString() : null,
+  };
+}
+
+function toIncomingShareDto(share: IncomingShare) {
+  return {
+    id: share.shareId,
+    stream_id: share.streamId,
+    stream_name: share.streamName,
+    status: share.status,
+    invited_at: share.invitedAt.toISOString(),
+    expires_at: share.expiresAt.toISOString(),
+    accepted_at: share.acceptedAt ? share.acceptedAt.toISOString() : null,
+    owner: {
+      display_name: share.ownerDisplayName,
+      email: share.ownerEmail,
+    },
   };
 }
 
@@ -571,6 +587,151 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
           return sendProblem(reply, "internal_error", 500, "Failed to revoke stream share", {
             retryable: true,
             instance: `/v1/streams/${id}/shares/${shareId}`,
+          });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.get("/v1/shares/incoming", { preHandler: requireOwnerWriteAuth }, async (request, reply) => {
+    const listIncoming = app.streamUseCases?.listIncomingShares ?? null;
+    if (!listIncoming) {
+      return sendProblem(reply, "service_unavailable", 503, "Database is not configured", {
+        retryable: true,
+        instance: "/v1/shares/incoming",
+      });
+    }
+    try {
+      const shares = await listIncoming.execute({ viewerId: request.ownerId! });
+      return reply.status(200).send({ shares: shares.map(toIncomingShareDto) });
+    } catch (err) {
+      if (err instanceof ShareError) {
+        return mapShareError(reply, request, err);
+      }
+      if (isInfrastructureError(err) || err instanceof InfrastructureError) {
+        request.log.error(
+          { err: err instanceof Error ? err.message : String(err) },
+          "incoming shares list failed",
+        );
+        return sendProblem(reply, "internal_error", 500, "Failed to list incoming shares", {
+          retryable: true,
+          instance: "/v1/shares/incoming",
+        });
+      }
+      throw err;
+    }
+  });
+
+  app.post(
+    "/v1/shares/:shareId/accept",
+    { preHandler: requireOwnerWriteAuth },
+    async (request, reply) => {
+      const respond = app.streamUseCases?.respondStreamShare ?? null;
+      if (!respond) {
+        return sendProblem(reply, "service_unavailable", 503, "Database is not configured", {
+          retryable: true,
+          instance: "/v1/shares",
+        });
+      }
+      const { shareId } = request.params as { shareId: string };
+      try {
+        const share = await respond.execute({
+          viewerId: request.ownerId!,
+          shareId,
+          accept: true,
+          clientIp: clientIp(request),
+        });
+        return reply.status(200).send(toIncomingShareDto(share));
+      } catch (err) {
+        if (err instanceof ShareError) {
+          return mapShareError(reply, request, err);
+        }
+        if (isInfrastructureError(err) || err instanceof InfrastructureError) {
+          request.log.error(
+            { err: err instanceof Error ? err.message : String(err) },
+            "share accept failed",
+          );
+          return sendProblem(reply, "internal_error", 500, "Failed to accept share", {
+            retryable: true,
+            instance: `/v1/shares/${shareId}/accept`,
+          });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.post(
+    "/v1/shares/:shareId/decline",
+    { preHandler: requireOwnerWriteAuth },
+    async (request, reply) => {
+      const respond = app.streamUseCases?.respondStreamShare ?? null;
+      if (!respond) {
+        return sendProblem(reply, "service_unavailable", 503, "Database is not configured", {
+          retryable: true,
+          instance: "/v1/shares",
+        });
+      }
+      const { shareId } = request.params as { shareId: string };
+      try {
+        const share = await respond.execute({
+          viewerId: request.ownerId!,
+          shareId,
+          accept: false,
+          clientIp: clientIp(request),
+        });
+        return reply.status(200).send(toIncomingShareDto(share));
+      } catch (err) {
+        if (err instanceof ShareError) {
+          return mapShareError(reply, request, err);
+        }
+        if (isInfrastructureError(err) || err instanceof InfrastructureError) {
+          request.log.error(
+            { err: err instanceof Error ? err.message : String(err) },
+            "share decline failed",
+          );
+          return sendProblem(reply, "internal_error", 500, "Failed to decline share", {
+            retryable: true,
+            instance: `/v1/shares/${shareId}/decline`,
+          });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.delete(
+    "/v1/shares/:shareId",
+    { preHandler: requireOwnerWriteAuth },
+    async (request, reply) => {
+      const leave = app.streamUseCases?.leaveStreamShare ?? null;
+      if (!leave) {
+        return sendProblem(reply, "service_unavailable", 503, "Database is not configured", {
+          retryable: true,
+          instance: "/v1/shares",
+        });
+      }
+      const { shareId } = request.params as { shareId: string };
+      try {
+        await leave.execute({
+          viewerId: request.ownerId!,
+          shareId,
+          clientIp: clientIp(request),
+        });
+        return reply.status(204).send();
+      } catch (err) {
+        if (err instanceof ShareError) {
+          return mapShareError(reply, request, err);
+        }
+        if (isInfrastructureError(err) || err instanceof InfrastructureError) {
+          request.log.error(
+            { err: err instanceof Error ? err.message : String(err) },
+            "share leave failed",
+          );
+          return sendProblem(reply, "internal_error", 500, "Failed to leave share", {
+            retryable: true,
+            instance: `/v1/shares/${shareId}`,
           });
         }
         throw err;
