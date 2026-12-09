@@ -6,7 +6,6 @@ import {
   type UniformInviteBody,
 } from "../../domain/share/index.js";
 import { InfrastructureError, isInfrastructureError } from "../../domain/errors.js";
-import type { AuditRepository } from "../../ports/outbound/audit-repository.js";
 import type { ShareInviteRateLimiter } from "../../ports/outbound/share-invite-rate-limiter.js";
 import type { ShareRepository } from "../../ports/outbound/share-repository.js";
 import type { UserRepository } from "../../ports/outbound/user-repository.js";
@@ -25,7 +24,6 @@ export type InviteStreamShareInput = {
 export type InviteStreamShareDeps = {
   shares: ShareRepository;
   users: UserRepository;
-  audit: AuditRepository;
   rateLimiter: ShareInviteRateLimiter;
 };
 
@@ -41,7 +39,9 @@ export class InviteStreamShare {
     try {
       inviteeEmail = normalizeInviteEmail(input.email);
     } catch {
-      throw new ShareError("invalid_request", 400, "Invalid invite email");
+      throw new ShareError("invalid_request", 400, "Invalid invite email", {
+        errors: [{ path: "email", message: "Invalid invite email" }],
+      });
     }
 
     const now = input.now ?? new Date();
@@ -56,7 +56,7 @@ export class InviteStreamShare {
     try {
       const rate = await this.deps.rateLimiter.checkInviteAllowed(input.ownerId);
       if (!rate.allowed) {
-        throw new ShareError("rate_limited", 429, "Invite rate limit exceeded", {
+        throw new ShareError("invite_rate_limited", 429, "Invite rate limit exceeded", {
           retryable: true,
           retryAfterSec: rate.retryAfterSec,
         });
@@ -67,7 +67,9 @@ export class InviteStreamShare {
         throw new ShareError("not_found", 404, "Stream not found");
       }
       if (owner.email.trim().toLowerCase() === inviteeEmail) {
-        throw new ShareError("invalid_request", 400, "Cannot share a stream with yourself");
+        throw new ShareError("invalid_request", 400, "Cannot share a stream with yourself", {
+          errors: [{ path: "email", message: "Cannot share a stream with yourself" }],
+        });
       }
 
       const existingAccount = await this.deps.users.findByEmail(inviteeEmail);
@@ -82,27 +84,26 @@ export class InviteStreamShare {
         inviteeEmail,
         granteeId,
         expiresAt,
+        inviteAudit: {
+          actorId: input.ownerId,
+          ip: input.clientIp ?? null,
+        },
       });
 
       if (result === null) {
         throw new ShareError("not_found", 404, "Stream not found");
       }
       if (result.outcome === "limit_exceeded") {
-        const detail =
-          result.limit === "per_stream"
-            ? "Share limit for this stream exceeded"
-            : "Pending invite limit exceeded";
-        throw new ShareError("rate_limited", 429, detail, { retryable: true });
-      }
-
-      if (result.outcome === "created") {
-        await this.deps.audit.append({
-          ownerId: input.ownerId,
-          actorType: "user",
-          actorId: input.ownerId,
-          action: "share.invite",
-          streamId: input.streamId,
-          ip: input.clientIp ?? null,
+        if (result.limit === "per_stream") {
+          throw new ShareError(
+            "share_limit_per_stream",
+            429,
+            "Share limit for this stream exceeded",
+            { retryable: true },
+          );
+        }
+        throw new ShareError("share_limit_pending_owner", 429, "Pending invite limit exceeded", {
+          retryable: true,
         });
       }
 

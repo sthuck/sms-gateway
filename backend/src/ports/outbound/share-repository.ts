@@ -14,6 +14,15 @@ export type InsertStreamShareInput = {
   /** Set when an account with that email already exists; never exposed to owner. */
   granteeId?: string | null;
   expiresAt?: Date;
+  /**
+   * When set, a successful `created` outcome writes `share.invite` into
+   * `audit_log` in the **same** transaction as the insert (STH-102 / N3).
+   * Keyed by the share row's `owner_id`.
+   */
+  inviteAudit?: {
+    actorId: string;
+    ip?: string | null;
+  };
 };
 
 /**

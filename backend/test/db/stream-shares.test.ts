@@ -1232,6 +1232,54 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
       expect(await countPending(ownerId)).toBe(MAX_PENDING_SHARES_PER_OWNER);
     });
 
+    it("STH-102 N3: share.invite audit is in the same txn; audit failure rolls back the invite", async () => {
+      await revokeOwnerShares(ownerId);
+      const auditStream = (
+        await admin.query<{ id: string }>(
+          `INSERT INTO streams (owner_id, name, mode) VALUES ($1, 'STH-102 audit txn', 'rules')
+           RETURNING id`,
+          [ownerId],
+        )
+      ).rows[0]!.id;
+
+      const ok = await shares.insert({
+        ownerId,
+        streamId: auditStream,
+        inviteeEmail: "sth102-audit-ok@example.com",
+        inviteAudit: { actorId: ownerId, ip: "127.0.0.1" },
+      });
+      expect(ok?.outcome).toBe("created");
+      if (ok?.outcome !== "created") throw new Error("expected created");
+      const { rows: audits } = await admin.query<{ action: string; owner_id: string }>(
+        `SELECT action, owner_id::text AS owner_id
+         FROM audit_log
+         WHERE stream_id = $1 AND action = 'share.invite'`,
+        [auditStream],
+      );
+      expect(audits).toEqual([{ action: "share.invite", owner_id: ownerId }]);
+
+      const before = await admin.query<{ n: string }>(
+        `SELECT COUNT(*)::text AS n FROM stream_shares
+         WHERE stream_id = $1 AND invitee_email = 'sth102-audit-fail@example.com'`,
+        [auditStream],
+      );
+      await expect(
+        shares.insert({
+          ownerId,
+          streamId: auditStream,
+          inviteeEmail: "sth102-audit-fail@example.com",
+          inviteAudit: { actorId: ownerId, ip: "not-a-valid-inet" },
+        }),
+      ).rejects.toBeInstanceOf(InfrastructureError);
+      const after = await admin.query<{ n: string }>(
+        `SELECT COUNT(*)::text AS n FROM stream_shares
+         WHERE stream_id = $1 AND invitee_email = 'sth102-audit-fail@example.com'`,
+        [auditStream],
+      );
+      expect(after.rows[0]?.n).toBe(before.rows[0]?.n);
+      expect(after.rows[0]?.n).toBe("0");
+    });
+
     it("concurrent invites at 9 live shares: exactly one succeeds, ends at 10", async () => {
       await revokeOwnerShares(ownerId);
       const raceStream = (

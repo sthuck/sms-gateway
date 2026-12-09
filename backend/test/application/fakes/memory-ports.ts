@@ -897,7 +897,11 @@ export class MemoryStreamRepository implements StreamRepository {
     maybeFault(this.fault, "memory stream list failed");
     return [...this.byId.values()]
       .filter((s) => s.ownerId === ownerId)
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .sort((a, b) => {
+        const byCreated = b.createdAt.getTime() - a.createdAt.getTime();
+        if (byCreated !== 0) return byCreated;
+        return b.id < a.id ? -1 : b.id > a.id ? 1 : 0;
+      })
       .slice(0, limit);
   }
 
@@ -905,7 +909,11 @@ export class MemoryStreamRepository implements StreamRepository {
     maybeFault(this.fault, "memory stream list-all failed");
     return [...this.byId.values()]
       .filter((s) => s.ownerId === ownerId)
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+      .sort((a, b) => {
+        const byCreated = b.createdAt.getTime() - a.createdAt.getTime();
+        if (byCreated !== 0) return byCreated;
+        return b.id < a.id ? -1 : b.id > a.id ? 1 : 0;
+      });
   }
 
   async findById(ownerId: string, streamId: string): Promise<Stream | null> {
@@ -1106,8 +1114,18 @@ export class MemoryShareRepository implements ShareRepository {
     streamId: string;
     ip: string | null;
   }> = [];
+  /** Audits written by insert when `inviteAudit` is set (same "txn" as the share row). */
+  readonly inviteAudits: Array<{
+    ownerId: string;
+    actorId: string;
+    action: "share.invite";
+    streamId: string;
+    ip: string | null;
+  }> = [];
   /** When set, the next respond/leave throws after mutating (tests roll back manually). */
   faultAfterTransition = false;
+  /** When set, the next invite audit write fails and the share insert is rolled back. */
+  faultInviteAudit = false;
   private n = 0;
 
   seedStreamMeta(
@@ -1143,6 +1161,12 @@ export class MemoryShareRepository implements ShareRepository {
       );
     }
     const now = Date.now();
+    /** Snapshots so a failed inviteAudit can undo expiry retirement. */
+    const retiredPending: Array<{
+      share: StreamShare;
+      endedAt: Date | null;
+      endedBy: string | null;
+    }> = [];
     for (const share of this.shares.values()) {
       if (share.streamId !== input.streamId) continue;
       if (share.status !== "pending") continue;
@@ -1151,6 +1175,11 @@ export class MemoryShareRepository implements ShareRepository {
         share.inviteeEmail === email ||
         (requestedGrantee != null && share.granteeId === requestedGrantee)
       ) {
+        retiredPending.push({
+          share,
+          endedAt: share.endedAt,
+          endedBy: share.endedBy,
+        });
         share.status = "revoked";
         share.endedAt = new Date();
         share.endedBy = input.ownerId;
@@ -1206,6 +1235,25 @@ export class MemoryShareRepository implements ShareRepository {
       lastReadAt: null,
     };
     this.shares.set(share.id, share);
+    if (input.inviteAudit) {
+      if (this.faultInviteAudit) {
+        this.shares.delete(share.id);
+        for (const retired of retiredPending) {
+          retired.share.status = "pending";
+          retired.share.endedAt = retired.endedAt;
+          retired.share.endedBy = retired.endedBy;
+        }
+        this.faultInviteAudit = false;
+        throw new InfrastructureError("memory share invite audit failed");
+      }
+      this.inviteAudits.push({
+        ownerId: input.ownerId,
+        actorId: input.inviteAudit.actorId,
+        action: "share.invite",
+        streamId: input.streamId,
+        ip: input.inviteAudit.ip ?? null,
+      });
+    }
     return { outcome: "created", share };
   }
 

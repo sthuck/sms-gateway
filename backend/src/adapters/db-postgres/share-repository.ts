@@ -341,9 +341,27 @@ export class PgShareRepository implements ShareRepository {
             }
           };
 
+          const finishCreated = async (share: StreamShare): Promise<InsertStreamShareResult> => {
+            if (input.inviteAudit) {
+              await client.query(
+                `INSERT INTO audit_log (owner_id, actor_type, actor_id, action, stream_id, ip)
+                 VALUES (
+                   app.current_owner_id(),
+                   'user',
+                   $1,
+                   'share.invite',
+                   $2,
+                   $3::inet
+                 )`,
+                [input.inviteAudit.actorId, input.streamId, input.inviteAudit.ip ?? null],
+              );
+            }
+            return { outcome: "created", share };
+          };
+
           try {
             const created = await insertShare(bindGrantee);
-            return created ? { outcome: "created", share: created } : null;
+            return created ? await finishCreated(created) : null;
           } catch (err) {
             if (isUniqueViolation(err)) {
               if (await hasLiveEmailDuplicate(client, input.streamId, email)) {
@@ -353,7 +371,7 @@ export class PgShareRepository implements ShareRepository {
               if (bindGrantee != null) {
                 try {
                   const unbound = await insertShare(null);
-                  return unbound ? { outcome: "created", share: unbound } : null;
+                  return unbound ? await finishCreated(unbound) : null;
                 } catch (retryErr) {
                   if (isUniqueViolation(retryErr)) {
                     return { outcome: "existing" };
@@ -463,7 +481,9 @@ export class PgShareRepository implements ShareRepository {
       try {
         if (limit !== undefined) {
           const { rows } = await this.pool.query<SharedStreamRow>(
-            `SELECT * FROM app.shared_stream_list($1) LIMIT $2`,
+            `SELECT * FROM app.shared_stream_list($1)
+             ORDER BY accepted_at DESC NULLS LAST, share_id DESC
+             LIMIT $2`,
             [viewerId, limit],
           );
           return rows.map(mapSharedStream);

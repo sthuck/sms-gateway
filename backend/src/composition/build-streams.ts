@@ -74,7 +74,6 @@ export function buildStreamStack(options: BuildStreamStackOptions): StreamStack 
       inviteStreamShare: new InviteStreamShare({
         shares,
         users,
-        audit,
         rateLimiter: shareInviteRateLimiter,
       }),
       listStreamShares: new ListStreamShares({ shares }),

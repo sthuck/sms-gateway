@@ -8,7 +8,7 @@ export type {
   StoredShareStatus,
   StreamShare,
 } from "./types.js";
-export { ShareError, type ShareErrorCode } from "./errors.js";
+export { ShareError, type ShareErrorCode, type ShareFieldError } from "./errors.js";
 export {
   SHARE_INVITE_TTL_MS,
   MAX_SHARES_PER_STREAM,

@@ -259,7 +259,7 @@ describe("stream sharing (flag on)", () => {
         }),
       )
       .mockRejectedValueOnce(
-        new ApiError(429, "Invite rate limit exceeded", { code: "rate_limited" }),
+        new ApiError(429, "Invite rate limit exceeded", { code: "invite_rate_limited" }),
       )
       .mockRejectedValueOnce(new TypeError("Failed to fetch"));
     const user = userEvent.setup();

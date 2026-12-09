@@ -10,6 +10,9 @@ export type ProblemCode =
   | "auth_misconfigured"
   | "not_found"
   | "search_not_supported_for_shared_stream"
+  | "share_limit_per_stream"
+  | "share_limit_pending_owner"
+  | "invite_rate_limited"
   | "content_hash_mismatch"
   | "invalid_pairing_code"
   | "invalid_public_key"
@@ -44,6 +47,9 @@ const TITLES: Record<ProblemCode, string> = {
   auth_misconfigured: "Authentication is not configured",
   not_found: "Not found",
   search_not_supported_for_shared_stream: "Search not supported for shared stream",
+  share_limit_per_stream: "Share per-stream limit exceeded",
+  share_limit_pending_owner: "Pending invite limit exceeded",
+  invite_rate_limited: "Invite rate limit exceeded",
   content_hash_mismatch: "Content hash mismatch",
   invalid_pairing_code: "Invalid pairing code",
   invalid_public_key: "Invalid public key",
@@ -63,6 +69,9 @@ const DEFAULT_RETRYABLE: Partial<Record<ProblemCode, boolean>> = {
   invalid_timestamp: true,
   replay_detected: true,
   rate_limited: true,
+  share_limit_per_stream: true,
+  share_limit_pending_owner: true,
+  invite_rate_limited: true,
   internal_error: true,
   service_unavailable: true,
 };
