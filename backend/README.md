@@ -31,11 +31,13 @@ Required env (see `.env.example`):
 | `MCP_ALLOWED_ORIGINS` | Comma-separated browser Origins (DNS-rebinding). Missing `Origin` is allowed |
 | `PORT`                | Listen port (default `8081`)                                                 |
 
-Also: `HOST`, `LOG_LEVEL`, `TRUST_PROXY` (same grammar as the API — used so
-`request.ip` is accurate before MCP sets `X-Forwarded-For` on upstream calls;
-the API must trust the MCP peer), `MCP_UPSTREAM_TIMEOUT_MS`,
-`MCP_REQUEST_TIMEOUT_MS`, `MCP_BODY_LIMIT_BYTES`. Do **not** set
-`DATABASE_URL` on the MCP Deployment.
+Also: `HOST`, `LOG_LEVEL`, `TRUST_PROXY` (same grammar as the API). Set
+`TRUST_PROXY` to the **exact** number of trusted hops (or an explicit proxy
+IP/CIDR list) — never `true`. MCP uses it so `request.ip` is accurate before
+setting `X-Forwarded-For` on upstream calls; the API must trust the MCP peer
+the same way. The forwarded IP is used for **audit `ip` only**, not rate
+limits. Also `MCP_UPSTREAM_TIMEOUT_MS`, `MCP_REQUEST_TIMEOUT_MS`,
+`MCP_BODY_LIMIT_BYTES`. Do **not** set `DATABASE_URL` on the MCP Deployment.
 
 ## Database
 

@@ -435,12 +435,21 @@ Source: [PR #24](https://github.com/sthuck/sms-gateway/pull/24) / [STH-104](http
 | 2026-12-09 | Backend | `preview-stream.ts:85` (M3)    | medium   | Preview accepts `[]` for `rules` and `hybrid` while create rejects it, so the builder can preview a definition the API will refuse to save.                        | Apply the same non-empty rules requirement for `rules`/`hybrid` on preview.                                      |
 | 2026-12-09 | Backend | STH-104 test gaps (M4)         | medium   | No tests for a mode-only PATCH, a PATCH that does not touch rules on an existing `[]` stream, or nested empty groups.                                              | Cover those create/update paths (and nested empty-group path specificity once M2 is fixed).                      |
 
-## 2026-12-09 — STH-92 MCP transport (non-blocking)
+## STH-92 review (PR #27)
 
-| Date       | Area    | Location                         | Severity | Description                                                                                                                                                          | Suggestion                                                                                          |
-| ---------- | ------- | -------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| 2026-12-09 | Backend | `adapters/mcp/app.ts` hijack path | minor    | Fastify `reply.hijack()` + SDK `handleRequest` works for Streamable HTTP JSON mode; inject()-based tests cannot exercise the success path and use a real listen instead. | Revisit if/when the SDK grows a first-class Fastify adapter; keep listen+fetch for protocol tests. |
-| 2026-12-09 | Backend | MCP Helm / Cloudflare            | info     | Transport ships with `mcp.enabled: false` unchanged; public URL, Access bypass/service tokens, and ConfigMap keys are STH-93.                                           | None for this PR.                                                                                   |
+Source: [PR #27](https://github.com/sthuck/sms-gateway/pull/27) / [STH-92](https://linear.app/sthuck/issue/STH-92). Logged here without code fixes in this PR (docs-only follow-up on the branch).
+
+| Date       | Area    | Location | Severity | Description | Suggestion |
+| ---------- | ------- | -------- | -------- | ----------- | ---------- |
+| 2026-12-09 | Backend | MCP / API `TRUST_PROXY` (M1, decision needed) | medium | With `TRUST_PROXY=true`, or more hops than the real chain, a PAT holder can forge the audit `ip` via `X-Forwarded-For`. | Prefer an exact hop count (or MCP peer CIDR); never `true`. Decide whether forged audit IP is accepted risk or needs a pinned peer list. |
+| 2026-12-09 | Backend | MCP transport tests (M2) | medium | Missing tests for upstream 403, 5xx→502 and 429, an XFF test with a trusted hop count, and a body-limit boundary (max-1 / max / max+1). | Extend `test/mcp/transport.test.ts` (and api-client) accordingly. |
+| 2026-12-09 | Backend | MCP auth ordering / DoS (M3, decision needed, STH-93) | medium | Auth runs after up to 1 MiB of body is parsed, and MCP has no rate limit of its own. | Decide in STH-93: cheaper auth-before-body, edge rate limit, and/or lower body limit. |
+| 2026-12-09 | Backend | `adapters/mcp/api-client.ts` stream paths (M4) | medium | Path segments can be walked via `..` if a tool passes a raw stream id into the URL. | Validate the stream id as a UUID before STH-34 tools call `getStream` / `getStreamMessages`. |
+| 2026-12-09 | Backend | STH-34 tools (M5) | medium | Tools must forward the caller's own token (not a process-wide credential). | Enforce per-request Authorization in tool handlers; add a test. |
+| 2026-12-09 | Backend | MCP error mapping (M6) | medium | 429, other 4xx, and SDK errors need explicit mapping (today many non-401/403 collapse to 502/400). | Document and test the matrix (429→503/429?, other 4xx→4xx, SDK parse→400). |
+| 2026-12-09 | Backend | MCP 401 bodies (M7) | medium | The 401 JSON-RPC body differs by cause (local format vs upstream rejection detail). | Unify the 401 body so causes are indistinguishable aside from status + `WWW-Authenticate: Bearer`. |
+| 2026-12-09 | Backend | `mcp-no-db` cruise (M8) | medium | The mcp-no-db test has no negative fixture proving the rule fires. | Add a fixture import like the domain→adapter negative proof. |
+| 2026-12-09 | Backend | Helm MCP ConfigMap / CORS (M9) | medium | Helm ConfigMap is missing the MCP URLs and `TRUST_PROXY` (STH-93), and there is no CORS handling on MCP. | Ship env keys in STH-93; decide whether browser Origins alone suffice vs CORS headers. |
 
 ## 2026-12-09 — STH-24 rule engine review (MEDIUMs deferred)
 
