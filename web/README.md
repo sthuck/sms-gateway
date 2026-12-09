@@ -48,14 +48,14 @@ pnpm --filter @sms-gateway/web build
 
 ## Config (no secrets in the bundle)
 
-| Variable                  | Purpose                                                                                                                       |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `VITE_API_BASE_URL`       | Optional absolute API origin. Leave empty for same-origin / Vite proxy.                                                       |
-| `VITE_APK_DOWNLOAD_URL`   | Optional APK / install-instructions URL. **Placeholder until Android release publishes one** — do not invent a URL.           |
-| `VITE_DEV_API_PROXY`      | Dev-only proxy target (default `http://127.0.0.1:8080`).                                                                      |
-| `VITE_STREAMS_AI_ENABLED` | `true` reveals the AI / hybrid stream mode placeholder in the builder. Off by default (AI classification is not implemented). |
+| Variable                      | Purpose                                                                                                                                     |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VITE_API_BASE_URL`           | Optional absolute API origin. Leave empty for same-origin / Vite proxy.                                                                     |
+| `VITE_APK_DOWNLOAD_URL`       | Optional APK / install-instructions URL. **Placeholder until Android release publishes one** — do not invent a URL.                         |
+| `VITE_DEV_API_PROXY`          | Dev-only proxy target (default `http://127.0.0.1:8080`).                                                                                    |
+| `VITE_STREAMS_AI_ENABLED`     | `true` reveals the AI / hybrid stream mode placeholder in the builder. Off by default (AI classification is not implemented).               |
 | `VITE_STREAM_SHARING_ENABLED` | `true` enables the stream sharing UI and calls the owner share endpoints. Off by default until the backend endpoints (STH-70) are deployed. |
-| `VITE_CSRF_COOKIE_NAME`   | CSRF double-submit cookie name read for unsafe API calls (default `sms_csrf`).                                                |
+| `VITE_CSRF_COOKIE_NAME`       | CSRF double-submit cookie name read for unsafe API calls (default `sms_csrf`).                                                              |
 
 ## Pairing page
 
