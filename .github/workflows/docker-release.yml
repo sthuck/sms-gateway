@@ -95,6 +95,7 @@ jobs:
           build-args: |
             VITE_APK_DOWNLOAD_URL=${{ vars.VITE_APK_DOWNLOAD_URL }}
             VITE_CSRF_COOKIE_NAME=${{ vars.VITE_CSRF_COOKIE_NAME }}
+            VITE_APP_VERSION=${{ github.event.release.tag_name || inputs.tag || 'dev' }}
 
       - name: Write release summary
         env:

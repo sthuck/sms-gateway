@@ -38,7 +38,9 @@ Tags published on release: the exact release tag (e.g. `v0.1.0`), semver tags
 (`0.1.0`, `0.1` for non-prereleases), `sha-<short>`, and `latest` (for
 non-prerelease releases). Optional repository variables (Settings → Secrets and
 variables → Actions → Variables) `VITE_APK_DOWNLOAD_URL` and
-`VITE_CSRF_COOKIE_NAME` are passed as Docker build args (both default empty).
+`VITE_CSRF_COOKIE_NAME` are passed as Docker build args (both default empty). The workflow also
+passes `VITE_APP_VERSION` as the release tag (for example `v0.9.9`; a manual run uses the optional
+`tag` input, else `dev`); the web UI shows it in the footer.
 
 On `release` events a dedicated `link-release` job upserts a
 `<!-- ghcr-image -->` section onto the GitHub Release body with the
@@ -71,8 +73,9 @@ docker build -f backend/Dockerfile \
 docker push ghcr.io/sthuck/sms-gateway-backend:<sha>
 ```
 
-(`VITE_APK_DOWNLOAD_URL` and `VITE_CSRF_COOKIE_NAME` are optional build args and
-default to `""`.) For a
+(`VITE_APK_DOWNLOAD_URL`, `VITE_CSRF_COOKIE_NAME` and `VITE_APP_VERSION` are optional build args and
+default to `""`; an empty `VITE_APP_VERSION` shows `dev`, so pass `--build-arg VITE_APP_VERSION=<tag>`
+for a labelled image.) For a
 private GHCR package, create a pull secret and wire the chart’s top-level
 `imagePullSecrets` (default `[]` in `values.yaml`):
 
@@ -318,6 +321,18 @@ Static-serving behavior on the API:
 - To disable bundled UI serving (for example, if serving `web/dist` externally),
   set `config.WEB_DIST_DIR: ""` in your Helm values — the API Deployment
   explicitly exports `WEB_DIST_DIR` so `""` overrides the Dockerfile default.
+
+Build-time web variables (Vite bakes them into the bundle; no secrets):
+
+- `VITE_APP_VERSION`: the version shown in the UI footer. The release workflow passes the release
+  tag (for example `v0.9.9`). Unset or empty shows `dev`, or `dev-<short git sha>` for a local
+  `pnpm web:build` inside a git checkout.
+- `VITE_AI_ENABLED`: `true` shows the AI opt-out settings page (nav link and route). Off by
+  default; with it off the route is not registered and `/v1/ai-optouts` is never called. It is
+  not wired into `backend/Dockerfile` or the release workflow (neither is
+  `VITE_STREAM_SHARING_ENABLED`), so released images ship with it off. To enable it, add a build
+  arg to the Dockerfile and workflow, or build the web bundle yourself with
+  `VITE_AI_ENABLED=true pnpm web:build`.
 
 ## 7. Android release APK
 

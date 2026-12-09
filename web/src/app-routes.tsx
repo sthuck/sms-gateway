@@ -24,9 +24,12 @@ function resumeAfterLogin() {
   return path ? redirect(path) : null;
 }
 
-export type AppRouteOptions = { sharingEnabled: boolean };
+export type AppRouteOptions = { sharingEnabled: boolean; aiEnabled: boolean };
 
-/** Sharing routes, the nav badge loader and shared streams only exist when the flag is on. */
+/**
+ * Sharing routes, the nav badge loader and shared streams only exist when `sharingEnabled`; the
+ * AI opt-out nav link and route only exist when `aiEnabled`.
+ */
 export function createAppRoutes(options: AppRouteOptions): RouteObject[] {
   return [
     {
@@ -39,7 +42,7 @@ export function createAppRoutes(options: AppRouteOptions): RouteObject[] {
           children: [
             {
               id: APP_LAYOUT_ROUTE_ID,
-              element: <AppLayout />,
+              element: <AppLayout aiOptouts={options.aiEnabled} />,
               ...(options.sharingEnabled ? { loader: pendingInvitesLoader(routeApi) } : {}),
               children: [
                 { index: true, loader: resumeAfterLogin, element: <HomePage /> },
@@ -49,7 +52,7 @@ export function createAppRoutes(options: AppRouteOptions): RouteObject[] {
                 { path: "devices/pair", element: <PairingPage /> },
                 { path: "tokens", element: <TokensPage /> },
                 ...streamRoutes(routeApi, options),
-                ...aiOptoutRoutes(routeApi),
+                ...(options.aiEnabled ? aiOptoutRoutes(routeApi) : []),
                 ...(options.sharingEnabled ? sharedWithMeRoutes(routeApi) : []),
               ],
             },
@@ -61,4 +64,7 @@ export function createAppRoutes(options: AppRouteOptions): RouteObject[] {
   ];
 }
 
-export const appRoutes = createAppRoutes({ sharingEnabled: config.streamSharingEnabled });
+export const appRoutes = createAppRoutes({
+  sharingEnabled: config.streamSharingEnabled,
+  aiEnabled: config.aiEnabled,
+});

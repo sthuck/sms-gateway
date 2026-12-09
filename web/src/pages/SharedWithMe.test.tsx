@@ -12,8 +12,8 @@ import {
   makeStream,
 } from "../test/streams-fixtures";
 
-const ON = { sharingEnabled: true };
-const OFF = { sharingEnabled: false };
+const ON = { sharingEnabled: true, aiEnabled: false };
+const OFF = { sharingEnabled: false, aiEnabled: false };
 
 function renderApp(path: string, options = ON) {
   const router = createMemoryRouter(createAppRoutes(options), { initialEntries: [path] });
