@@ -15,6 +15,8 @@ import {
 } from "../../src/application/use-cases/index.js";
 import { IdentityBodyCodec } from "../../src/adapters/body-codec/index.js";
 import { PgMessageRepository } from "../../src/adapters/db-postgres/message-repository.js";
+import { PgShareReadRateLimiter } from "../../src/adapters/db-postgres/pg-share-read-rate-limiter.js";
+import { PgShareRepository } from "../../src/adapters/db-postgres/share-repository.js";
 import { PgStreamRepository } from "../../src/adapters/db-postgres/stream-repository.js";
 import { Re2SafeRegexCompiler } from "../../src/adapters/re2/index.js";
 import { MemoryQueuePublisher } from "../application/fakes/memory-ports.js";
@@ -109,6 +111,8 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
     const jwtVerifier = createJwtVerifier(config.oidc!, mock.jwksUri);
     const streams = new PgStreamRepository(appPool, queue);
     const messages = new PgMessageRepository(appPool, queue);
+    const shares = new PgShareRepository(appPool);
+    const shareReadRateLimiter = new PgShareReadRateLimiter(appPool);
     const regex = new Re2SafeRegexCompiler();
     const bodyCodec = new IdentityBodyCodec();
 
@@ -122,12 +126,17 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
       },
       streamUseCases: {
         createStream: new CreateStream({ streams, regex }),
-        listStreams: new ListStreams({ streams }),
-        getStream: new GetStream({ streams }),
+        listStreams: new ListStreams({ streams, shares }),
+        getStream: new GetStream({ streams, shares }),
         updateStream: new UpdateStream({ streams, regex }),
         deleteStream: new DeleteStream({ streams }),
         previewStream: new PreviewStream({ messages, bodyCodec, regex }),
-        listStreamMessages: new ListStreamMessages({ streams, bodyCodec }),
+        listStreamMessages: new ListStreamMessages({
+          streams,
+          shares,
+          bodyCodec,
+          shareReadRateLimiter,
+        }),
         inviteStreamShare: null,
         listStreamShares: null,
         revokeStreamShare: null,

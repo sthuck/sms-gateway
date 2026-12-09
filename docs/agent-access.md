@@ -1,11 +1,10 @@
 # Agent access (owner PATs)
 
 Long-lived personal access tokens let a script or AI agent **read** an owner's
-full SMS inbox. PATs are read-only: they cannot write, manage tokens, touch
-streams (until STH-73), manage shares, accept/decline invites, or revoke
-devices (`403 forbidden`). Stream PAT reads and shared-stream access are
-contracted in `user-api.yaml` (`x-planned: STH-73`); see
-`docs/design/stream-sharing.md`.
+full SMS inbox plus the owner's streams and streams actively shared with the
+owner. PATs are read-only: they cannot write, manage tokens, manage shares,
+accept/decline invites, or revoke devices (`403 forbidden`). Allow-listed
+reads are documented in `user-api.yaml`; see `docs/design/stream-sharing.md`.
 
 ## Create a token
 

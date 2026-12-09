@@ -15,12 +15,12 @@ info:
     routes listed under `bearerAuth`.
 
     PATs are **read-only**: they may call `GET /v1/messages`,
-    `GET /v1/messages/{id}`, and `GET /v1/devices` only today. Phase 7
-    extends the allow-list to `GET /v1/streams`, `GET /v1/streams/{id}`, and
-    `GET /v1/streams/{id}/messages` (see `x-planned-pat: STH-73` on those
-    operations). Writes, share management, invite accept/decline/leave, token
-    admin, pairing, and device revoke return `403 forbidden`.
-    See `docs/agent-access.md` and `docs/design/stream-sharing.md`.
+    `GET /v1/messages/{id}`, `GET /v1/devices`, `GET /v1/streams`,
+    `GET /v1/streams/{id}`, and `GET /v1/streams/{id}/messages` (including
+    actively shared streams). Writes, share management, invite
+    accept/decline/leave, token admin, pairing, and device revoke return
+    `403 forbidden`. See `docs/agent-access.md` and
+    `docs/design/stream-sharing.md`.
 
     Device-signed requests are **not** accepted on these endpoints.
     Pairing completion and device status live in `device-api.yaml`.
@@ -32,7 +32,7 @@ info:
     yet implemented. `x-planned-pat: STH-NN` marks a documented `bearerAuth`
     alternative that is not live yet (session/JWT still work). Contract
     tests skip those until the named ticket lands.
-  version: 0.12.0
+  version: 0.13.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -472,9 +472,7 @@ paths:
         Returns the caller's own streams first, then active shares, each
         group in its existing order. Every item includes `shared`. Shared
         items set `owner` (display name or email) and omit `rules_json` /
-        `ai_prompt`. Owner PATs (`bearerAuth`) are accepted (read-only)
-        once STH-73 lands.
-      x-planned-pat: STH-73
+        `ai_prompt`. Owner PATs (`bearerAuth`) are accepted (read-only).
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -567,8 +565,7 @@ paths:
         the share is `active`. Shared streams set `shared: true` and `owner`,
         and omit `rules_json` / `ai_prompt`. Unknown, foreign, pending,
         declined, revoked, and expired shares all return the same `404`.
-        Owner PATs (`bearerAuth`) are accepted (read-only) once STH-73 lands.
-      x-planned-pat: STH-73
+        Owner PATs (`bearerAuth`) are accepted (read-only).
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -747,9 +744,8 @@ paths:
         `order=sequence` (or the reverse) returns `400 invalid_request`.
         Unknown, foreign, pending, declined, revoked, and expired shares
         all return the same `404`. Owner PATs (`bearerAuth`) are accepted
-        (read-only) once STH-73 lands. Shared streams do not support body
+        (read-only). Shared streams do not support body
         search in v1.
-      x-planned-pat: STH-73
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -850,6 +846,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/RateLimited"
 
   /v1/streams/{id}/shares:
     get:
@@ -1294,10 +1292,9 @@ components:
       bearerFormat: smsg_pat
       description: |
         Owner personal access token (`smsg_pat_<uuid>_<secret>`). Read-only:
-        accepted today on `GET /v1/messages`, `GET /v1/messages/{id}`, and
-        `GET /v1/devices`. `GET /v1/streams`, `GET /v1/streams/{id}`, and
-        `GET /v1/streams/{id}/messages` (including shared streams) are
-        contracted with `x-planned-pat: STH-73` on those operations.
+        accepted on `GET /v1/messages`, `GET /v1/messages/{id}`,
+        `GET /v1/devices`, `GET /v1/streams`, `GET /v1/streams/{id}`, and
+        `GET /v1/streams/{id}/messages` (including actively shared streams).
         Share management and invite accept/decline/leave are not allowed.
         Unknown/revoked/expired/malformed → same `401`.
 
@@ -1732,8 +1729,7 @@ components:
             Commit-ordered per-stream sequence assigned when the message
             joined this stream (STH-80). Stable for resume/poll cursors;
             re-adds after removal receive a new value. Returned on owned and
-            shared pages (Phase 7 `shared_stream_page` will expose the same
-            column).
+            shared pages.
 
     StreamMessageList:
       type: object

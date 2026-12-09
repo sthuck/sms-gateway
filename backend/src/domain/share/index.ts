@@ -15,6 +15,8 @@ export {
   MAX_PENDING_SHARES_PER_OWNER,
   SHARE_INVITES_PER_HOUR,
   SHARE_INVITE_WINDOW_SEC,
+  SHARE_READS_PER_MINUTE,
+  SHARE_READ_WINDOW_SEC,
   normalizeInviteEmail,
   buildUniformInviteBody,
   type UniformInviteBody,

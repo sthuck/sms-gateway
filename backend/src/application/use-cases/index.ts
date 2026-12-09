@@ -52,6 +52,9 @@ export {
   DEFAULT_STREAM_LIST_LIMIT,
   MAX_STREAM_LIST_LIMIT,
   type ListStreamsDeps,
+  type ListedStream,
+  type OwnedListedStream,
+  type SharedListedStream,
 } from "./list-streams.js";
 export { GetStream, type GetStreamDeps } from "./get-stream.js";
 export { UpdateStream, type UpdateStreamDeps, type UpdateStreamInput } from "./update-stream.js";
@@ -73,7 +76,10 @@ export {
   type ListStreamMessagesDeps,
   type ListStreamMessagesInput,
   type ListStreamMessagesResult,
+  type ListStreamMessagesOwnedResult,
+  type ListStreamMessagesSharedResult,
   type StreamMessageDto,
+  type SharedStreamMessageDto,
 } from "./list-stream-messages.js";
 export { rotateKekForOwner, type RotateKekDeps } from "./rotate-kek.js";
 export {

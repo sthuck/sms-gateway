@@ -1041,7 +1041,16 @@ export class MemoryShareRepository implements ShareRepository {
   /** streamId → owner display metadata for incoming/shared list. */
   readonly streamMeta = new Map<
     string,
-    { name: string; ownerDisplayName: string | null; ownerEmail: string }
+    {
+      name: string;
+      ownerDisplayName: string | null;
+      ownerEmail: string;
+      mode?: "rules" | "ai" | "hybrid";
+      version?: number;
+      backfillStatus?: "pending" | "running" | "completed" | "failed";
+      createdAt?: Date;
+      updatedAt?: Date;
+    }
   >();
   /** streamId → shared message rows (ciphertext already owner-scoped). */
   readonly messages = new Map<string, SharedStreamMessage[]>();
@@ -1065,7 +1074,16 @@ export class MemoryShareRepository implements ShareRepository {
 
   seedStreamMeta(
     streamId: string,
-    meta: { name: string; ownerDisplayName: string | null; ownerEmail: string },
+    meta: {
+      name: string;
+      ownerDisplayName: string | null;
+      ownerEmail: string;
+      mode?: "rules" | "ai" | "hybrid";
+      version?: number;
+      backfillStatus?: "pending" | "running" | "completed" | "failed";
+      createdAt?: Date;
+      updatedAt?: Date;
+    },
   ): void {
     this.streamMeta.set(streamId, meta);
   }
@@ -1194,9 +1212,15 @@ export class MemoryShareRepository implements ShareRepository {
       .filter((s) => s.granteeId === viewerId && s.status === "active")
       .map((s) => {
         const meta = this.streamMeta.get(s.streamId);
+        const now = new Date();
         return {
           streamId: s.streamId,
           streamName: meta?.name ?? "",
+          mode: meta?.mode ?? "rules",
+          version: meta?.version ?? 1,
+          backfillStatus: meta?.backfillStatus ?? "completed",
+          createdAt: meta?.createdAt ?? now,
+          updatedAt: meta?.updatedAt ?? now,
           ownerDisplayName: meta?.ownerDisplayName ?? null,
           ownerEmail: meta?.ownerEmail ?? "",
           shareId: s.id,
@@ -1367,7 +1391,7 @@ export class MemoryShareRepository implements ShareRepository {
         });
       }
     }
-    const limit = Math.min(Math.max(input.limit || 1, 1), 101);
+    const limit = Math.min(Math.max(input.limit || 1, 1), 201);
     const page = rows.slice(0, limit);
     share.lastReadAt = new Date();
     this.auditReads.push({

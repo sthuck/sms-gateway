@@ -11,10 +11,13 @@ import {
   isDecryptionError,
   isInfrastructureError,
 } from "../../domain/errors.js";
-import { DEFAULT_STREAM_LIST_LIMIT } from "../../application/use-cases/list-streams.js";
+import {
+  DEFAULT_STREAM_LIST_LIMIT,
+  type ListedStream,
+} from "../../application/use-cases/list-streams.js";
 import { DEFAULT_STREAM_MESSAGES_LIMIT } from "../../application/use-cases/list-stream-messages.js";
 import { DEFAULT_PREVIEW_LIMIT } from "../../application/use-cases/preview-stream.js";
-import { requireOwnerWriteAuth } from "./auth-plugin.js";
+import { requireOwnerReadAuth, requireOwnerWriteAuth } from "./auth-plugin.js";
 import { mapShareError, mapStreamError } from "./stream-plugin.js";
 import { sendProblem } from "./problems.js";
 
@@ -91,7 +94,7 @@ const previewBodySchema = z
   })
   .strict();
 
-function toDto(stream: Stream) {
+function toOwnedDto(stream: Stream) {
   return {
     id: stream.id,
     name: stream.name,
@@ -100,10 +103,30 @@ function toDto(stream: Stream) {
     ai_prompt: stream.aiPrompt,
     version: stream.version,
     backfill_status: stream.backfillStatus,
-    shared: false,
+    shared: false as const,
     created_at: stream.createdAt.toISOString(),
     updated_at: stream.updatedAt.toISOString(),
   };
+}
+
+function toListedDto(stream: ListedStream) {
+  if (stream.shared) {
+    return {
+      id: stream.id,
+      name: stream.name,
+      mode: stream.mode,
+      version: stream.version,
+      backfill_status: stream.backfillStatus,
+      shared: true as const,
+      owner: {
+        display_name: stream.owner.displayName,
+        email: stream.owner.email,
+      },
+      created_at: stream.createdAt.toISOString(),
+      updated_at: stream.updatedAt.toISOString(),
+    };
+  }
+  return toOwnedDto(stream);
 }
 
 export async function streamRoutes(app: FastifyInstance): Promise<void> {
@@ -183,7 +206,7 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.get("/v1/streams", { preHandler: requireOwnerWriteAuth }, async (request, reply) => {
+  app.get("/v1/streams", { preHandler: requireOwnerReadAuth }, async (request, reply) => {
     const list = app.streamUseCases?.listStreams ?? null;
     if (!list) {
       return sendProblem(reply, "service_unavailable", 503, "Database is not configured", {
@@ -201,7 +224,7 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
     try {
       const streams = await list.execute(listInput);
       return reply.status(200).send({
-        streams: streams.map(toDto),
+        streams: streams.map(toListedDto),
         limit: listInput.limit ?? DEFAULT_STREAM_LIST_LIMIT,
       });
     } catch (err) {
@@ -253,7 +276,7 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
       if (parsed.data.rules_json !== undefined) createInput.rulesJson = parsed.data.rules_json;
       if (parsed.data.ai_prompt !== undefined) createInput.aiPrompt = parsed.data.ai_prompt;
       const stream = await create.execute(createInput);
-      return reply.status(201).send(toDto(stream));
+      return reply.status(201).send(toOwnedDto(stream));
     } catch (err) {
       if (err instanceof StreamError) {
         return mapStreamError(reply, request, err);
@@ -272,7 +295,7 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.get("/v1/streams/:id", { preHandler: requireOwnerWriteAuth }, async (request, reply) => {
+  app.get("/v1/streams/:id", { preHandler: requireOwnerReadAuth }, async (request, reply) => {
     const get = app.streamUseCases?.getStream ?? null;
     if (!get) {
       return sendProblem(reply, "service_unavailable", 503, "Database is not configured", {
@@ -283,7 +306,7 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string };
     try {
       const stream = await get.execute({ ownerId: request.ownerId!, streamId: id });
-      return reply.status(200).send(toDto(stream));
+      return reply.status(200).send(toListedDto(stream));
     } catch (err) {
       if (err instanceof StreamError) {
         return mapStreamError(reply, request, err);
@@ -335,7 +358,7 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
       if (parsed.data.rules_json !== undefined) updateInput.rulesJson = parsed.data.rules_json;
       if (parsed.data.ai_prompt !== undefined) updateInput.aiPrompt = parsed.data.ai_prompt;
       const stream = await update.execute(updateInput);
-      return reply.status(200).send(toDto(stream));
+      return reply.status(200).send(toOwnedDto(stream));
     } catch (err) {
       if (err instanceof StreamError) {
         return mapStreamError(reply, request, err);
@@ -386,7 +409,7 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
 
   app.get(
     "/v1/streams/:id/messages",
-    { preHandler: requireOwnerWriteAuth },
+    { preHandler: requireOwnerReadAuth },
     async (request, reply) => {
       const listMessages = app.streamUseCases?.listStreamMessages ?? null;
       if (!listMessages) {
@@ -403,9 +426,11 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
         limit?: number;
         cursor?: string;
         order?: "received_at" | "sequence";
+        clientIp: string | null;
       } = {
         ownerId: request.ownerId!,
         streamId: id,
+        clientIp: clientIp(request),
       };
       if (query.limit !== undefined) listInput.limit = Number(query.limit);
       if (query.cursor !== undefined) listInput.cursor = query.cursor;
@@ -428,6 +453,21 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
 
       try {
         const result = await listMessages.execute(listInput);
+        if (result.shared) {
+          return reply.status(200).send({
+            messages: result.messages.map((m) => ({
+              id: m.id,
+              sender: m.sender,
+              body: m.body,
+              received_at: m.receivedAt.toISOString(),
+              direction: m.direction,
+              membership_seq: m.membershipSeq,
+            })),
+            next_cursor: result.nextCursor,
+            limit: result.limit ?? listInput.limit ?? DEFAULT_STREAM_MESSAGES_LIMIT,
+            order: result.order,
+          });
+        }
         return reply.status(200).send({
           messages: result.messages.map((m) => ({
             id: m.id,
@@ -449,6 +489,9 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
       } catch (err) {
         if (err instanceof StreamError) {
           return mapStreamError(reply, request, err);
+        }
+        if (err instanceof ShareError) {
+          return mapShareError(reply, request, err);
         }
         if (isDecryptionError(err) || err instanceof DecryptionError) {
           request.log.error(

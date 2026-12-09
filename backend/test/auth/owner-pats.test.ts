@@ -397,9 +397,14 @@ describe.skipIf(!migratorOk)("owner personal access tokens", () => {
     expect(del.statusCode).toBe(403);
     expect((del.json() as { code: string }).code).toBe("forbidden");
 
-    const streams = await app.inject({ method: "GET", url: "/v1/streams", headers });
-    expect(streams.statusCode).toBe(403);
-    expect((streams.json() as { code: string }).code).toBe("forbidden");
+    const streamCreate = await app.inject({
+      method: "POST",
+      url: "/v1/streams",
+      headers: { ...headers, "content-type": "application/json", origin: "http://127.0.0.1:8080" },
+      payload: { name: "nope", mode: "rules", rules_json: [] },
+    });
+    expect(streamCreate.statusCode).toBe(403);
+    expect((streamCreate.json() as { code: string }).code).toBe("forbidden");
 
     const tokenList = await app.inject({ method: "GET", url: "/v1/tokens", headers });
     expectAuthProblem(userApi, "/v1/tokens", "get", tokenList, 403);

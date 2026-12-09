@@ -140,7 +140,7 @@ Read `backend/docs/architecture-layers.md` and `backend/docs/rca/STH-46-infra-er
 
 - User/owner guards live in `backend/src/adapters/http-fastify/auth-plugin.ts`:
   - `requireUserAuth` / `requireOwnerWriteAuth`: accepts session cookie (with `Origin` + double-submit `X-CSRF-Token` check on unsafe methods) or OIDC Bearer JWT. **Rejects owner PATs with `403 forbidden` by default.**
-  - `requireOwnerReadAuth`: also accepts owner PATs (`smsg_pat_<uuid>_<secret>`), **strictly limited** to `OWNER_PAT_READ_ALLOWLIST`: `GET /v1/messages`, `GET /v1/messages/:id`, `GET /v1/devices`.
+  - `requireOwnerReadAuth`: also accepts owner PATs (`smsg_pat_<uuid>_<secret>`), **strictly limited** to `OWNER_PAT_READ_ALLOWLIST`: `GET /v1/messages`, `GET /v1/messages/:id`, `GET /v1/devices`, `GET /v1/streams`, `GET /v1/streams/:id`, `GET /v1/streams/:id/messages` (including actively shared streams).
   - Keep `OWNER_PAT_READ_ALLOWLIST`, route `preHandler`s, and `bearerAuth` security annotations in `docs/contracts/user-api.yaml` synchronized — `backend/test/auth/pat-route-matrix.test.ts` asserts parity across every secured OpenAPI route.
 - Device endpoints use `deviceAuthPreHandler()` (`src/adapters/http-fastify/device-plugin.ts`), verifying ES256 signatures over captured raw JSON body bytes, replay cache, and live DB revocation status (never cached). User credentials are never accepted on device routes, and device signatures never satisfy user routes.
 - Client IP must come from Fastify `request.ip` configured via `TRUST_PROXY` — never parse `X-Forwarded-For` manually.
@@ -209,4 +209,4 @@ Read `backend/docs/architecture-layers.md` and `backend/docs/rca/STH-46-infra-er
 As a repository convention, keep the footer below updated with the latest git commit hash this file reflects whenever `AGENTS.md` is edited.
 
 ---
-Last updated at commit: `1e4a3033b5fd14de89e89f4d3a24a3b179ef2f87` (`1e4a303` — fix(pagination): move stream list onto µs keyset cursor (STH-79) (#7))
+Last updated at commit: `d39d568c4ed2ac5f4b80b4ff762dff2bdf91fd8d` (`d39d568` — feat(shares): shared streams in list/read endpoints with PAT access (STH-73))

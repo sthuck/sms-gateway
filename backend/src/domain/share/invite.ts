@@ -11,6 +11,10 @@ export const MAX_PENDING_SHARES_PER_OWNER = 25;
 export const SHARE_INVITES_PER_HOUR = 20;
 export const SHARE_INVITE_WINDOW_SEC = 3600;
 
+/** Shared-stream page reads per viewer per minute (`rate_limit_buckets`). */
+export const SHARE_READS_PER_MINUTE = 120;
+export const SHARE_READ_WINDOW_SEC = 60;
+
 /** Cheap shape check; server remains authoritative. */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 

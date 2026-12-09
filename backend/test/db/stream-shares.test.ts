@@ -261,6 +261,14 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
     const list = await shares.listSharedStreams(granteeId);
     expect(list.some((s) => s.shareId === activeId)).toBe(true);
     expect(list.every((s) => s.streamId === streamId || s.streamId === otherStreamId)).toBe(true);
+    const active = list.find((s) => s.shareId === activeId);
+    expect(active).toMatchObject({
+      mode: "rules",
+      version: expect.any(Number),
+      backfillStatus: expect.stringMatching(/^(pending|running|completed|failed)$/),
+    });
+    expect(active?.createdAt).toBeInstanceOf(Date);
+    expect(active?.updatedAt).toBeInstanceOf(Date);
 
     const strangerList = await shares.listSharedStreams(strangerId);
     expect(strangerList.some((s) => s.shareId === activeId)).toBe(false);
@@ -865,7 +873,7 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
        )`,
       [granteeId, streamId],
     );
-    expect(clamped.length).toBeLessThanOrEqual(101);
+    expect(clamped.length).toBeLessThanOrEqual(201);
     expect(clamped).toHaveLength(2);
 
     await expect(

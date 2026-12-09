@@ -53,6 +53,11 @@ type IncomingRow = {
 type SharedStreamRow = {
   stream_id: string;
   stream_name: string;
+  mode: "rules" | "ai" | "hybrid";
+  version: number;
+  backfill_status: "pending" | "running" | "completed" | "failed";
+  created_at: Date;
+  updated_at: Date;
   owner_display_name: string | null;
   owner_email: string;
   share_id: string;
@@ -113,6 +118,11 @@ function mapSharedStream(row: SharedStreamRow): SharedStreamListEntry {
   return {
     streamId: row.stream_id,
     streamName: row.stream_name,
+    mode: row.mode,
+    version: row.version,
+    backfillStatus: row.backfill_status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
     ownerDisplayName: row.owner_display_name,
     ownerEmail: row.owner_email,
     shareId: row.share_id,
