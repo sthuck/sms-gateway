@@ -7,6 +7,7 @@ import { loadOidcAuthConfig, type OidcAuthConfig } from "./adapters/auth-oidc/oi
 import { loadDeviceAuthConfig, type DeviceAuthConfig } from "./adapters/device-crypto/config.js";
 import { loadIngestConfig, type IngestConfig } from "./adapters/ingest/index.js";
 import { loadEncryptionConfig, type EncryptionConfig } from "./adapters/key-wrapper/config.js";
+import { AUDIT_RETENTION_DAYS_DEFAULT, AUDIT_RETENTION_DAYS_MIN } from "./domain/audit/index.js";
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -40,6 +41,11 @@ const envSchema = z.object({
   TRUST_PROXY: z.string().optional().default("false"),
   /** Optional directory of built web UI assets (`web/dist`) served by the API. */
   WEB_DIST_DIR: z.string().optional().default(""),
+  /**
+   * Audit log retention in days (STH-30). Default 365. Values below the
+   * server floor (30) are clamped upward so a bad config cannot wipe the log.
+   */
+  AUDIT_RETENTION_DAYS: z.coerce.number().int().positive().default(365),
 });
 
 export type TrustProxyOption = boolean | number | string | string[];
@@ -50,11 +56,13 @@ export type FastifyTrustProxy =
 
 export type Config = Omit<
   z.infer<typeof envSchema>,
-  "CORS_ALLOWED_ORIGINS" | "TRUST_PROXY" | "WEB_DIST_DIR"
+  "CORS_ALLOWED_ORIGINS" | "TRUST_PROXY" | "WEB_DIST_DIR" | "AUDIT_RETENTION_DAYS"
 > & {
   corsAllowedOrigins: string[];
   trustProxy: TrustProxyOption;
   webDistDir: string | null;
+  /** Clamped retention days (≥ AUDIT_RETENTION_DAYS_MIN). */
+  auditRetentionDays: number;
   oidc: OidcAuthConfig | null;
   deviceAuth: DeviceAuthConfig;
   ingest: IngestConfig;
@@ -147,9 +155,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     CORS_ALLOWED_ORIGINS: corsRaw,
     TRUST_PROXY: trustProxyRaw,
     WEB_DIST_DIR: webDistDirRaw,
+    AUDIT_RETENTION_DAYS: auditRetentionRaw,
     ...rest
   } = parsed.data;
   const webDistDir = webDistDirRaw.trim() || null;
+  const auditRetentionDays = Math.max(
+    AUDIT_RETENTION_DAYS_MIN,
+    auditRetentionRaw ?? AUDIT_RETENTION_DAYS_DEFAULT,
+  );
   const corsAllowedOrigins = parseCorsAllowedOrigins(corsRaw);
   for (const origin of corsAllowedOrigins) {
     try {
@@ -188,6 +201,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     corsAllowedOrigins,
     trustProxy,
     webDistDir,
+    auditRetentionDays,
     oidc,
     deviceAuth,
     ingest,

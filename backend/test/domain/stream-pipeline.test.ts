@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toPreparedForAi } from "../../src/domain/ai/index.js";
+import { toPreparedForAi } from "../../src/domain/ai/prepare.js";
 import {
   DefaultRuleEvaluator,
   NoopAiEvaluator,

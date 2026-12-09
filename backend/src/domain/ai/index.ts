@@ -24,11 +24,11 @@ export {
 } from "./optout-pattern.js";
 export {
   prepareForClassifier,
-  toPreparedForAi,
   type PrepareForClassifierReady,
   type PrepareForClassifierResult,
   type PrepareForClassifierSkip,
   type PreparedForAi,
 } from "./prepare.js";
+// `toPreparedForAi` stays module-private (STH-30 / #36); tests import from prepare.js.
 export { AiOptoutError, type AiOptoutErrorCode, type AiOptoutFieldError } from "./errors.js";
 export type { SenderAiOptout } from "./types.js";

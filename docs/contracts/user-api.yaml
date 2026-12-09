@@ -32,7 +32,7 @@ info:
     yet implemented. `x-planned-pat: STH-NN` marks a documented `bearerAuth`
     alternative that is not live yet (session/JWT still work). Contract
     tests skip those until the named ticket lands.
-  version: 0.18.0
+  version: 0.19.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -75,6 +75,11 @@ tags:
       on the normalised sender (E.164 for phones, case-insensitive for
       alphanumeric), optionally with a trailing `*` for prefix match.
       Duplicate normalised patterns return `409 conflict` (not idempotent).
+  - name: Audit
+    description: |
+      Owner audit trail (STH-30). List and export require a session or OIDC
+      JWT — never a PAT. Rows are append-only and owner-scoped via RLS.
+      Actor types are `owner_session`, `pat`, `device`, and `grantee` only.
 
 paths:
   /v1/auth/login:
@@ -1491,6 +1496,261 @@ paths:
         "503":
           $ref: "#/components/responses/AuthMisconfigured"
 
+  /v1/audit:
+    get:
+      operationId: listAuditEntries
+      tags: [Audit]
+      summary: List audit log entries
+      description: |
+        Owner-scoped audit trail, newest first. Keyset pagination on
+        `(occurred_at DESC, id DESC)` with an opaque `cursor`.
+
+        **Auth: session cookie or OIDC JWT only** (same as `/v1/tokens` and
+        `/v1/ai-optouts`). Owner PATs (`smsg_pat_…`) are rejected with
+        `403 forbidden` on every method — a leaked PAT must not read the
+        audit trail.
+
+        Filters (all optional, AND together):
+        - `action` — one or more exact action strings (repeat the query key)
+        - `actor_type` — one or more of `owner_session`, `pat`, `device`, `grantee`
+        - `from` / `to` — RFC 3339 timestamps; `from` inclusive, `to` exclusive
+        - `limit` — default 50, max 200
+        - `cursor` — opaque keyset cursor from a previous `next_cursor`
+
+        Every invalid input returns `400 invalid_request` with
+        `errors[{path}]` (bad enum, bad date, `from >= to`, limit out of
+        range, malformed or tampered cursor). Never `5xx` for bad input.
+
+        `target_type` / `target_id` (when present) are enough to call the
+        existing revoke endpoints — do not invent new revoke routes:
+        - `owner_access_token` → `DELETE /v1/tokens/{target_id}`
+        - `stream_share` → `DELETE /v1/streams/{stream_id}/shares/{target_id}`
+        - `device` → `POST /v1/devices/{target_id}/revoke`
+      security:
+        - sessionCookie: []
+        - bearerJwt: []
+      parameters:
+        - name: action
+          in: query
+          required: false
+          description: |
+            Exact action filter. Repeat the key for multiple values
+            (`?action=token.create&action=token.revoke`).
+          schema:
+            type: array
+            items:
+              type: string
+              minLength: 1
+              maxLength: 128
+          style: form
+          explode: true
+        - name: actor_type
+          in: query
+          required: false
+          description: |
+            Actor type filter. Repeat for multiple values. Unknown values →
+            `400` with `errors[{path:"actor_type"}]`.
+          schema:
+            type: array
+            items:
+              $ref: "#/components/schemas/AuditActorType"
+          style: form
+          explode: true
+        - name: from
+          in: query
+          required: false
+          description: Inclusive lower bound (RFC 3339). Bad date → `400`.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: |
+            Exclusive upper bound (RFC 3339). Bad date → `400`. When both
+            `from` and `to` are set, `from >= to` → `400` with
+            `errors[{path:"from"}]`.
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          required: false
+          description: Page size. Default 50, max 200. Out of range → `400`.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          description: |
+            Opaque keyset cursor from a previous `next_cursor`. Malformed or
+            tampered → `400` with `errors[{path:"cursor"}]`.
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        "200":
+          description: Audit page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditEntryList"
+        "400":
+          description: |
+            Invalid query. Always `code: invalid_request` with non-empty
+            `errors[{path}]` for the offending parameter(s).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                badActorType:
+                  value:
+                    type: https://sms-gateway.example/problems/invalid_request
+                    title: Invalid request
+                    status: 400
+                    detail: Invalid query parameters
+                    code: invalid_request
+                    retryable: false
+                    errors:
+                      - path: actor_type
+                        message: must be one of owner_session, pat, device, grantee
+                fromAfterTo:
+                  value:
+                    type: https://sms-gateway.example/problems/invalid_request
+                    title: Invalid request
+                    status: 400
+                    detail: Invalid query parameters
+                    code: invalid_request
+                    retryable: false
+                    errors:
+                      - path: from
+                        message: must be strictly before to
+                badCursor:
+                  value:
+                    type: https://sms-gateway.example/problems/invalid_request
+                    title: Invalid request
+                    status: 400
+                    detail: Invalid query parameters
+                    code: invalid_request
+                    retryable: false
+                    errors:
+                      - path: cursor
+                        message: is not a valid cursor
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/AuthMisconfigured"
+
+  /v1/audit/export:
+    get:
+      operationId: exportAuditEntries
+      tags: [Audit]
+      summary: Export audit log entries
+      description: |
+        Same filters as `GET /v1/audit` (no `cursor` / `limit`). Streams the
+        matching rows newest-first. **Session / OIDC JWT only** — PATs get
+        `403 forbidden`.
+
+        `format=csv` (default) or `format=json`. CSV uses a stable column
+        order and neutralises formula injection by prefixing cells that
+        start with `=`, `+`, `-`, `@`, tab, or CR with a leading `'`.
+
+        Hard cap: **50 000** rows per export. When the cap is hit the
+        response includes header `X-Audit-Export-Truncated: true` (and for
+        JSON a final trailer object is not used — the stream simply stops
+        after the cap; clients must honour the header). When under the
+        cap the header is `false` or omitted.
+      security:
+        - sessionCookie: []
+        - bearerJwt: []
+      parameters:
+        - name: format
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [csv, json]
+            default: csv
+        - name: action
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+              minLength: 1
+              maxLength: 128
+          style: form
+          explode: true
+        - name: actor_type
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              $ref: "#/components/schemas/AuditActorType"
+          style: form
+          explode: true
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: |
+            Streamed export. `text/csv; charset=utf-8` or
+            `application/x-ndjson; charset=utf-8` (one JSON object per line).
+            Header `X-Audit-Export-Truncated: true|false` signals the 50 000
+            row cap. Header `X-Audit-Export-Max-Rows: 50000` documents the cap.
+          headers:
+            X-Audit-Export-Truncated:
+              description: "'true' when the row cap was hit; otherwise 'false'."
+              schema:
+                type: string
+                enum: ["true", "false"]
+            X-Audit-Export-Max-Rows:
+              description: "Documented per-export row cap (always 50000)."
+              schema:
+                type: string
+                enum: ["50000"]
+          content:
+            text/csv:
+              schema:
+                type: string
+                description: |
+                  CSV with header row. Stable column order:
+                  `id,occurred_at,actor_type,actor_id,action,stream_id,message_count,target_type,target_id,ip,user_agent,metadata`.
+            application/x-ndjson:
+              schema:
+                type: string
+                description: Newline-delimited `AuditEntry` objects.
+        "400":
+          description: Invalid query (same field-error rules as list).
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/AuthMisconfigured"
+
 components:
   securitySchemes:
     sessionCookie:
@@ -2254,6 +2514,99 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AiOptout"
+
+    AuditActorType:
+      type: string
+      description: |
+        Who performed the action. AI/OAuth/agent principals are not used
+        (STH-30 scope cut). MCP tool calls that forward an owner PAT are
+        recorded as `pat`.
+      enum: [owner_session, pat, device, grantee]
+
+    AuditTargetType:
+      type: string
+      description: |
+        Optional revoke target kind. Combined with `target_id` (and
+        `stream_id` for shares) so the UI can call existing revoke
+        endpoints without inventing new ones.
+      enum: [owner_access_token, stream_share, device]
+
+    AuditEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - occurred_at
+        - actor_type
+        - actor_id
+        - action
+        - metadata
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurred_at:
+          type: string
+          format: date-time
+        actor_type:
+          $ref: "#/components/schemas/AuditActorType"
+        actor_id:
+          type: string
+          format: uuid
+          description: |
+            Session owner id, PAT id, device id, or grantee user id —
+            depending on `actor_type`.
+        action:
+          type: string
+          description: |
+            Stable action string, e.g. `token.create`, `token.revoke`,
+            `share.invite`, `share.revoke`, `share.accept`, `share.read`,
+            `device.pair`, `device.revoke`, `owner.login`,
+            `ai_optout.create`, `ai_optout.delete`, `message.read`,
+            `stream.messages.read`.
+        stream_id:
+          type: [string, "null"]
+          format: uuid
+        message_count:
+          type: [integer, "null"]
+          minimum: 0
+          description: Present on read audits (messages returned in that call).
+        target_type:
+          type: [string, "null"]
+          allOf:
+            - $ref: "#/components/schemas/AuditTargetType"
+        target_id:
+          type: [string, "null"]
+          format: uuid
+          description: |
+            Id passed to the matching revoke endpoint. For
+            `stream_share`, also use `stream_id` as the path `{id}`.
+        ip:
+          type: [string, "null"]
+          description: Client IP from Fastify `request.ip` only (never raw XFF).
+        user_agent:
+          type: [string, "null"]
+          maxLength: 512
+        metadata:
+          type: object
+          additionalProperties: true
+          description: |
+            Non-secret structured context. Must never contain PAT secrets,
+            pairing `qr_payload`, `CF-Access-*` headers, or
+            `cf-access-jwt-assertion`.
+
+    AuditEntryList:
+      type: object
+      additionalProperties: false
+      required: [entries, next_cursor]
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditEntry"
+        next_cursor:
+          type: [string, "null"]
+          description: Opaque keyset cursor; null when no further pages.
 
     Problem:
       type: object

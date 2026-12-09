@@ -19,6 +19,7 @@ export type PreparedForAi = {
   readonly [PREPARED_FOR_AI]: true;
 };
 
+/** Test / internal constructor — not part of the public domain/ai barrel. */
 export function toPreparedForAi(input: {
   redactedBody: string;
   senderCategory: SenderCategory;
