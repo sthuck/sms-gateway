@@ -15,6 +15,7 @@ import { PairingPage } from "./pages/PairingPage";
 import { TokensPage } from "./pages/TokensPage";
 import { pendingInvitesLoader } from "./streams/incoming-loaders";
 import { sharedWithMeRoutes } from "./streams/shared-routes";
+import { aiOptoutRoutes } from "./ai-optouts/routes";
 import { streamRoutes } from "./streams/routes";
 
 /** After the OIDC round trip lands on `/`, continue to the page the user originally wanted. */
@@ -48,6 +49,7 @@ export function createAppRoutes(options: AppRouteOptions): RouteObject[] {
                 { path: "devices/pair", element: <PairingPage /> },
                 { path: "tokens", element: <TokensPage /> },
                 ...streamRoutes(routeApi, options),
+                ...aiOptoutRoutes(routeApi),
                 ...(options.sharingEnabled ? sharedWithMeRoutes(routeApi) : []),
               ],
             },

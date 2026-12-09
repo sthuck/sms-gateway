@@ -21,6 +21,7 @@ export function AppLayout() {
           {invites ? <SharedWithMeLink pendingInvites={invites.pendingInvites} /> : null}
           <Link to="/devices">Devices</Link>
           <Link to="/tokens">Tokens</Link>
+          <Link to="/settings/ai-optouts">AI opt-outs</Link>
           <Link to="/devices/pair">Add device</Link>
         </nav>
         <div className="topbar-end">

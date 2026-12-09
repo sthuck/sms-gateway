@@ -1,5 +1,6 @@
 import type { ApiClient } from "../api/client";
 import type {
+  AiOptout,
   PreviewStreamResponse,
   CreatedStreamShare,
   IncomingShare,
@@ -136,6 +137,16 @@ export function makeCreatedShare(overrides: Partial<CreatedStreamShare> = {}): C
     accepted_at: null,
     ended_at: null,
     last_read_at: null,
+    ...overrides,
+  };
+}
+
+export function makeAiOptout(overrides: Partial<AiOptout> = {}): AiOptout {
+  return {
+    id: "77777777-7777-4777-8777-777777777777",
+    pattern: "Bank*",
+    normalized: "bank*",
+    created_at: "2026-12-08T09:00:00.000Z",
     ...overrides,
   };
 }
