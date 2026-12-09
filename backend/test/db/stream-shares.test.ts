@@ -761,9 +761,7 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
       shares.insert({ ownerId, streamId, inviteeEmail: email }),
     ]);
     expect(settled.every((r) => r.status === "fulfilled")).toBe(true);
-    const outcomes = settled.map((r) =>
-      r.status === "fulfilled" ? r.value?.outcome : "rejected",
-    );
+    const outcomes = settled.map((r) => (r.status === "fulfilled" ? r.value?.outcome : "rejected"));
     expect(outcomes.filter((o) => o === "created")).toHaveLength(1);
     expect(outcomes.filter((o) => o === "existing")).toHaveLength(1);
 
