@@ -354,7 +354,7 @@ describe("stream sharing (flag on)", () => {
     currentStream = makeSharedStream();
     renderStreams(api as MockApi, `/streams/${stream.id}/edit`, ON);
 
-    expect(await screen.findByRole("heading", { name: "No longer shared" })).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Stream not found.");
     expect(shareCalls()).toHaveLength(0);
   });
 

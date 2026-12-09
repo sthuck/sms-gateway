@@ -9,16 +9,20 @@ function describe(error: unknown): string {
   return failureMessage(error) ?? "Something went wrong.";
 }
 
-/** With sharing on, a 404 may be a revoked or expired share, so it gets the friendly state. */
-export function StreamsErrorBoundary({ sharingEnabled = false }: { sharingEnabled?: boolean }) {
+/**
+ * `shareAware` is only set for the stream detail route: with sharing on, a 404 there may be a
+ * revoked or expired share, so it gets text that fits both. Every other route (edit, new, list)
+ * is for owned streams, where a 404 is just "not found".
+ */
+export function StreamsErrorBoundary({ shareAware = false }: { shareAware?: boolean }) {
   const error = useRouteError();
   if (error instanceof ApiError && error.status === 401) {
     return <SessionNotice mfaRequired={error.code === "mfa_required"} />;
   }
-  if (sharingEnabled && error instanceof ApiError && error.status === 404) {
+  if (shareAware && error instanceof ApiError && error.status === 404) {
     return (
       <main className="page">
-        <StreamUnavailable />
+        <StreamUnavailable variant="unknown" />
       </main>
     );
   }

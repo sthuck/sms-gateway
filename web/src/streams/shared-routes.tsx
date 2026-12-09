@@ -16,7 +16,7 @@ export function sharedWithMeRoutes(api: Client): RouteObject[] {
   return [
     {
       path: "shared",
-      errorElement: <StreamsErrorBoundary sharingEnabled />,
+      errorElement: <StreamsErrorBoundary />,
       children: [
         { index: true, loader: sharedWithMeLoader(api), element: <SharedWithMePage /> },
         { path: ":shareId/accept", action: acceptShareAction(api) },

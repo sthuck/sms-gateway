@@ -19,6 +19,8 @@ export type FakeApiState = {
   streams: Record<string, AnyStream>;
   /** Message pages keyed by cursor (`""` is the first page); a missing key is a 404. */
   pages: Record<string, StreamMessageList>;
+  /** When set, cursored message pages (load more) fail with this status instead of loading. */
+  pageFailure: number | null;
   /** Stream ids whose reads answer 404 (revoked or expired share). */
   revokedStreams: Set<string>;
   shares: StreamShare[];
@@ -31,6 +33,7 @@ export function makeFakeState(overrides: Partial<FakeApiState> = {}): FakeApiSta
     gone: new Set(),
     streams: {},
     pages: {},
+    pageFailure: null,
     revokedStreams: new Set(),
     shares: [],
     ...overrides,
@@ -102,7 +105,9 @@ export function installFakeApi(state: FakeApiState) {
       const [, id, sub] = stream as [string, string, string | undefined];
       if (state.revokedStreams.has(id) || !state.streams[id]) return problem(404, "not_found");
       if (sub === "/messages") {
-        const page = state.pages[url.searchParams.get("cursor") ?? ""];
+        const cursor = url.searchParams.get("cursor") ?? "";
+        if (cursor && state.pageFailure) return problem(state.pageFailure, "internal_error");
+        const page = state.pages[cursor];
         return page ? json(200, page) : problem(404, "not_found");
       }
       if (sub === "/shares") return json(200, { shares: state.shares });
