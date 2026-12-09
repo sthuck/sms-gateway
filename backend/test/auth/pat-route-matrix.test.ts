@@ -109,6 +109,11 @@ function concreteUrl(
   return openApiPath.replace("{id}", id).replace(/\{[^}]+\}/g, SAMPLE_UUID);
 }
 
+/**
+ * STH-57 default-deny matrix. Extended for STH-70/71/73 share routes and
+ * STH-73 stream read allow-list. MCP (STH-34) / agent keys (STH-26/27) are not
+ * built yet — when they exist they call the same allow-listed REST reads.
+ */
 describe.skipIf(!migratorOk)("PAT route matrix (STH-57 default-deny)", () => {
   let admin: Pool;
   let appPool: Pool;
