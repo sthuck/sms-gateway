@@ -396,6 +396,14 @@ Source: [PR #15 review](https://github.com/sthuck/sms-gateway/pull/15#pullreques
 | 2026-12-09 | Web  | `web/src/streams/components/SharedStreamView.tsx:15-18` (m4, status open)  | minor    | After a 404 mid-scroll the "No longer shared" state replaces only the messages section; the header still shows the stream name and "Shared by <owner> — read-only".                                                                   | Lift the 404 state so the whole view (banner included) switches to the unavailable state.            |
 | 2026-12-09 | Web  | `web/src/streams/use-end-of-list.ts:9-18` (m5, status open, note only)     | minor    | The sentinel ref callback returns a cleanup function, which relies on React 19 ref cleanup semantics. It would silently leak observers on React 18.                                                                                   | Note only; the project is on React 19. Add a comment or a test if the React version is ever lowered. |
 
+## 2026-12-09 — PR #19 (STH-71 grantee shares API) deferred
+
+Source: [PR #19 review](https://github.com/sthuck/sms-gateway/pull/19#pullrequestreview-6258534676) / [STH-101](https://linear.app/sthuck/issue/STH-101). HIGH (wrong-tenant audit via `findByEmail`) fixed in this PR; row below stays open.
+
+| Date       | Area    | Location                                           | Severity | Description                                                                                                           | Suggestion                                                                     |
+| ---------- | ------- | -------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| 2026-12-09 | Backend | `build-auth.ts` CompleteLogin `logWarn` (~174-176) | medium   | Claim failures are logged with `console.warn`, which bypasses the pino redaction pipeline used by the Fastify logger. | Inject the app/pino logger (or a port) so claim warnings go through redaction. |
+
 ## 2026-12-09 — PR #18 (STH-70 owner share API) deferred
 
 Source: [PR #18 review](https://github.com/sthuck/sms-gateway/pull/18#pullrequestreview-6257850738) / [STH-85](https://linear.app/sthuck/issue/STH-85). HIGH enumeration via GET/caps fixed in this PR; rows below stay open.

@@ -28,6 +28,7 @@ import {
   PgIdentityRepository,
   PgOwnerAccessTokenRepository,
   PgSessionRepository,
+  PgShareRepository,
   PgUserRepository,
 } from "../adapters/db-postgres/index.js";
 import type { JwtVerifier } from "../ports/outbound/jwt-verifier.js";
@@ -153,6 +154,7 @@ export async function buildAuthStack(options: BuildAuthStackOptions): Promise<Au
   const identities = new PgIdentityRepository(pool);
   const users = new PgUserRepository(pool);
   const sessions = new PgSessionRepository(pool);
+  const shares = new PgShareRepository(pool);
   const ids = systemIdGenerator;
   const hasher = sha256TokenHasher;
   const clock = systemClock;
@@ -167,6 +169,11 @@ export async function buildAuthStack(options: BuildAuthStackOptions): Promise<Au
       ids,
       hasher,
       clock,
+      shares,
+      // Never include the account email — claim failures must not break login.
+      logWarn: (message, meta) => {
+        console.warn(JSON.stringify({ level: "warn", msg: message, ...meta }));
+      },
       config: {
         autoLinkByEmail: config.autoLinkByEmail,
         sessionTtlSeconds: config.sessionTtlSeconds,

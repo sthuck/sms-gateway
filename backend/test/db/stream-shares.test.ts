@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { PgShareRepository } from "../../src/adapters/db-postgres/share-repository.js";
 import { withOwner } from "../../src/adapters/db-postgres/with-owner.js";
+import { InfrastructureError } from "../../src/domain/errors.js";
 import { ShareError } from "../../src/domain/share/errors.js";
 import {
   canConnect,
@@ -942,5 +943,147 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
     const revoked = await shares.revoke(ownerId, streamId, created.share.id);
     expect(revoked).toBe("revoked");
     expect(await shares.revoke(ownerId, streamId, created.share.id)).toBe("already_ended");
+  });
+
+  it("STH-101: accept/decline/leave audit lands only on share.owner_id despite duplicate emails", async () => {
+    await clearLiveShares(streamId, granteeId);
+    const twin = (
+      await admin.query<{ id: string }>(
+        `INSERT INTO users (email, display_name)
+         VALUES ('owner@example.com', 'Owner Twin')
+         RETURNING id`,
+      )
+    ).rows[0]!.id;
+    await admin.query(`UPDATE users SET owner_id = id WHERE id = $1`, [twin]);
+
+    const countOwner = async (action: string, sid: string) =>
+      withOwner(app, ownerId, async (client) => {
+        const { rows } = await client.query<{ n: string }>(
+          `SELECT COUNT(*)::text AS n FROM audit_log
+           WHERE action = $1 AND stream_id = $2 AND actor_id = $3`,
+          [action, sid, granteeId],
+        );
+        return Number(rows[0]?.n ?? 0);
+      });
+    const countTwin = async () =>
+      withOwner(app, twin, async (client) => {
+        const { rows } = await client.query<{ n: string }>(
+          `SELECT COUNT(*)::text AS n FROM audit_log
+           WHERE action IN ('share.accept', 'share.decline', 'share.leave')`,
+        );
+        return Number(rows[0]?.n ?? 0);
+      });
+
+    const beforeAccept = await countOwner("share.accept", streamId);
+    const beforeDecline = await countOwner("share.decline", otherStreamId);
+    const beforeLeave = await countOwner("share.leave", streamId);
+    const beforeTwin = await countTwin();
+
+    const pendingAccept = await insertShare({
+      status: "pending",
+      granteeId,
+      inviteeEmail: "sth101-accept@example.com",
+    });
+    await shares.respond({ viewerId: granteeId, shareId: pendingAccept, accept: true });
+
+    const pendingDecline = await insertShare({
+      status: "pending",
+      granteeId,
+      streamId: otherStreamId,
+      inviteeEmail: "sth101-decline@example.com",
+    });
+    await shares.respond({ viewerId: granteeId, shareId: pendingDecline, accept: false });
+
+    const activeLeave = await insertShare({
+      status: "active",
+      granteeId,
+      inviteeEmail: "sth101-leave@example.com",
+    });
+    await shares.leave({ viewerId: granteeId, shareId: activeLeave });
+
+    expect(await countOwner("share.accept", streamId)).toBe(beforeAccept + 1);
+    expect(await countOwner("share.decline", otherStreamId)).toBe(beforeDecline + 1);
+    expect(await countOwner("share.leave", streamId)).toBe(beforeLeave + 1);
+    expect(await countTwin()).toBe(beforeTwin);
+  });
+
+  it("STH-101: audit failure rolls back share_respond (atomic with state change)", async () => {
+    await clearLiveShares(streamId, granteeId);
+    const pendingId = await insertShare({
+      status: "pending",
+      granteeId,
+      inviteeEmail: "sth101-atomic@example.com",
+    });
+
+    const countAccepts = () =>
+      withOwner(app, ownerId, async (client) => {
+        const { rows } = await client.query<{ n: string }>(
+          `SELECT COUNT(*)::text AS n FROM audit_log
+           WHERE action = 'share.accept' AND stream_id = $1 AND actor_id = $2`,
+          [streamId, granteeId],
+        );
+        return Number(rows[0]?.n ?? 0);
+      });
+    const before = await countAccepts();
+
+    await admin.query(`
+      CREATE OR REPLACE FUNCTION app.sth101_fail_share_accept_audit()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      AS $t$
+      BEGIN
+        IF NEW.action = 'share.accept' THEN
+          RAISE EXCEPTION 'sth101 forced audit failure' USING ERRCODE = 'P0001';
+        END IF;
+        RETURN NEW;
+      END;
+      $t$;
+      DROP TRIGGER IF EXISTS sth101_fail_share_accept_audit ON audit_log;
+      CREATE TRIGGER sth101_fail_share_accept_audit
+        BEFORE INSERT ON audit_log
+        FOR EACH ROW
+        EXECUTE FUNCTION app.sth101_fail_share_accept_audit();
+    `);
+
+    try {
+      await expect(
+        shares.respond({ viewerId: granteeId, shareId: pendingId, accept: true }),
+      ).rejects.toBeInstanceOf(InfrastructureError);
+
+      const status = await admin.query<{ status: string }>(
+        `SELECT status FROM stream_shares WHERE id = $1`,
+        [pendingId],
+      );
+      expect(status.rows[0]?.status).toBe("pending");
+      expect(await countAccepts()).toBe(before);
+    } finally {
+      await admin.query(`
+        DROP TRIGGER IF EXISTS sth101_fail_share_accept_audit ON audit_log;
+        DROP FUNCTION IF EXISTS app.sth101_fail_share_accept_audit();
+      `);
+    }
+  });
+
+  it("STH-101: share_respond DB expiry guard refuses expired pending", async () => {
+    await clearLiveShares(streamId, granteeId);
+    const expiredId = await insertShare({
+      status: "pending",
+      granteeId,
+      inviteeEmail: "sth101-db-expiry@example.com",
+      expiresAt: new Date(Date.now() - 60_000),
+    });
+
+    // Call the definer function directly so the app-layer pending filter cannot short-circuit.
+    const direct = await app.query<{ share_id: string }>(
+      `SELECT share_id FROM app.share_respond($1, $2, true, NULL::inet)`,
+      [granteeId, expiredId],
+    );
+    expect(direct.rows).toHaveLength(0);
+
+    const row = await admin.query<{ status: string }>(
+      `SELECT status FROM stream_shares WHERE id = $1`,
+      [expiredId],
+    );
+    expect(row.rows[0]?.status).toBe("pending");
   });
 });

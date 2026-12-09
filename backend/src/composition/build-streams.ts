@@ -4,10 +4,13 @@ import {
   DeleteStream,
   GetStream,
   InviteStreamShare,
+  LeaveStreamShare,
+  ListIncomingShares,
   ListStreamMessages,
   ListStreamShares,
   ListStreams,
   PreviewStream,
+  RespondStreamShare,
   RevokeStreamShare,
   UpdateStream,
 } from "../application/use-cases/index.js";
@@ -69,6 +72,9 @@ export function buildStreamStack(options: BuildStreamStackOptions): StreamStack 
       }),
       listStreamShares: new ListStreamShares({ shares }),
       revokeStreamShare: new RevokeStreamShare({ shares, audit }),
+      listIncomingShares: new ListIncomingShares({ shares }),
+      respondStreamShare: new RespondStreamShare({ shares }),
+      leaveStreamShare: new LeaveStreamShare({ shares }),
     },
   };
 }

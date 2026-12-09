@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CompleteLogin,
   GetMe,
@@ -13,13 +13,19 @@ import {
   MemoryIdGenerator,
   MemoryIdentityRepository,
   MemorySessionRepository,
+  MemoryShareRepository,
   MemoryTokenHasher,
   MemoryUserRepository,
   StubJwtVerifier,
   StubOidcProvider,
 } from "./fakes/memory-ports.js";
 
-function buildCompleteLogin(overrides?: { oidc?: StubOidcProvider; autoLinkByEmail?: boolean }) {
+function buildCompleteLogin(overrides?: {
+  oidc?: StubOidcProvider;
+  autoLinkByEmail?: boolean;
+  shares?: MemoryShareRepository | null;
+  logWarn?: ((message: string, meta: { err: string; ownerId: string }) => void) | null;
+}) {
   const oidc = overrides?.oidc ?? new StubOidcProvider();
   const identities = new MemoryIdentityRepository();
   const users = new MemoryUserRepository(identities);
@@ -27,6 +33,8 @@ function buildCompleteLogin(overrides?: { oidc?: StubOidcProvider; autoLinkByEma
   const ids = new MemoryIdGenerator();
   const hasher = new MemoryTokenHasher();
   const clock = new MemoryClock();
+  const shares =
+    overrides && "shares" in overrides ? (overrides.shares ?? null) : new MemoryShareRepository();
   const useCase = new CompleteLogin({
     oidc,
     identities,
@@ -35,13 +43,15 @@ function buildCompleteLogin(overrides?: { oidc?: StubOidcProvider; autoLinkByEma
     ids,
     hasher,
     clock,
+    shares,
+    logWarn: overrides?.logWarn ?? null,
     config: {
       autoLinkByEmail: overrides?.autoLinkByEmail ?? false,
       sessionTtlSeconds: 3600,
       publicBaseUrl: "https://app.example/",
     },
   });
-  return { useCase, oidc, identities, users, sessions, ids, hasher, clock };
+  return { useCase, oidc, identities, users, sessions, ids, hasher, clock, shares };
 }
 
 describe("StartLogin", () => {
@@ -162,6 +172,50 @@ describe("CompleteLogin", () => {
       ctx.hasher.hash(result.csrfToken),
     );
     expect(keys[0]).not.toBe(result.sessionId);
+  });
+
+  it("claims unbound pending shares by account email on login (STH-71)", async () => {
+    const shares = new MemoryShareRepository();
+    const STREAM = "00000000-0000-4000-8000-0000000000cc";
+    const OWNER = "00000000-0000-4000-8000-0000000000aa";
+    shares.seedStreamMeta(STREAM, {
+      name: "Banks",
+      ownerDisplayName: "Alice",
+      ownerEmail: "alice@example.com",
+    });
+    const created = await shares.insert({
+      ownerId: OWNER,
+      streamId: STREAM,
+      inviteeEmail: "a@example.com",
+    });
+    expect(created?.outcome).toBe("created");
+
+    const ctx = buildCompleteLogin({ shares });
+    const result = await ctx.useCase.execute({
+      callbackUrl: new URL("https://app.example/cb"),
+      sealedState: "s",
+    });
+    const incoming = await shares.listIncoming({ viewerId: result.ownerId });
+    expect(incoming).toHaveLength(1);
+    expect(incoming[0]?.status).toBe("pending");
+  });
+
+  it("claim failures never break login and log without email (STH-71)", async () => {
+    const shares = new MemoryShareRepository();
+    shares.fault = { throwInfra: true };
+    const logWarn = vi.fn();
+    const ctx = buildCompleteLogin({ shares, logWarn });
+    const result = await ctx.useCase.execute({
+      callbackUrl: new URL("https://app.example/cb"),
+      sealedState: "s",
+    });
+    expect(result.ownerId).toBeTruthy();
+    expect(logWarn).toHaveBeenCalledTimes(1);
+    const [message, meta] = logWarn.mock.calls[0]!;
+    expect(message).toBe("claim pending shares failed");
+    expect(meta.ownerId).toBe(result.ownerId);
+    expect(JSON.stringify(meta)).not.toMatch(/@/);
+    expect(JSON.stringify(meta).toLowerCase()).not.toContain("email");
   });
 
   it("updates profile on existing identity login", async () => {

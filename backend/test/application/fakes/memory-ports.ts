@@ -1051,6 +1051,16 @@ export class MemoryShareRepository implements ShareRepository {
     streamId: string;
     messageCount: number;
   }> = [];
+  /** Audits written by respond/leave (mirrors SECURITY DEFINER audit inserts). */
+  readonly transitionAudits: Array<{
+    ownerId: string;
+    actorId: string;
+    action: "share.accept" | "share.decline" | "share.leave";
+    streamId: string;
+    ip: string | null;
+  }> = [];
+  /** When set, the next respond/leave throws after mutating (tests roll back manually). */
+  faultAfterTransition = false;
   private n = 0;
 
   seedStreamMeta(
@@ -1195,7 +1205,12 @@ export class MemoryShareRepository implements ShareRepository {
       });
   }
 
-  async respond(input: { viewerId: string; shareId: string; accept: boolean }): Promise<{
+  async respond(input: {
+    viewerId: string;
+    shareId: string;
+    accept: boolean;
+    ip?: string | null;
+  }): Promise<{
     shareId: string;
     streamId: string;
     status: "active" | "declined";
@@ -1226,6 +1241,26 @@ export class MemoryShareRepository implements ShareRepository {
       share.endedAt = new Date();
       share.endedBy = input.viewerId;
     }
+    this.transitionAudits.push({
+      ownerId: share.ownerId,
+      actorId: input.viewerId,
+      action: input.accept ? "share.accept" : "share.decline",
+      streamId: share.streamId,
+      ip: input.ip ?? null,
+    });
+    if (this.faultAfterTransition) {
+      // Simulate atomic failure: roll back the in-memory mutation.
+      if (input.accept) {
+        share.status = "pending";
+        share.acceptedAt = null;
+      } else {
+        share.status = "pending";
+        share.endedAt = null;
+        share.endedBy = null;
+      }
+      this.transitionAudits.pop();
+      throw new InfrastructureError("memory share respond audit failed");
+    }
     return {
       shareId: share.id,
       streamId: share.streamId,
@@ -1238,15 +1273,32 @@ export class MemoryShareRepository implements ShareRepository {
   async leave(input: {
     viewerId: string;
     shareId: string;
+    ip?: string | null;
   }): Promise<{ shareId: string; streamId: string; endedAt: Date } | null> {
     maybeFault(this.fault, "memory share leave failed");
     const share = this.shares.get(input.shareId);
     if (!share) return null;
     if (share.granteeId !== input.viewerId) return null;
     if (share.status !== "active") return null;
+    const prevEndedAt = share.endedAt;
+    const prevEndedBy = share.endedBy;
     share.status = "revoked";
     share.endedAt = new Date();
     share.endedBy = input.viewerId;
+    this.transitionAudits.push({
+      ownerId: share.ownerId,
+      actorId: input.viewerId,
+      action: "share.leave",
+      streamId: share.streamId,
+      ip: input.ip ?? null,
+    });
+    if (this.faultAfterTransition) {
+      share.status = "active";
+      share.endedAt = prevEndedAt;
+      share.endedBy = prevEndedBy;
+      this.transitionAudits.pop();
+      throw new InfrastructureError("memory share leave audit failed");
+    }
     return { shareId: share.id, streamId: share.streamId, endedAt: share.endedAt };
   }
 
