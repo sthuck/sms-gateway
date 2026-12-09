@@ -80,6 +80,7 @@ class OutboxHousekeepingTest {
         override suspend fun getOldestPending(limit: Int) =
             rows.filter { !it.parked }.sortedBy { it.createdAtEpochMs }.take(limit)
         override suspend fun insert(message: QueuedMessageEntity) = 1L
+        override suspend fun sqliteRowId(deviceMsgId: String): Long? = 1L
         override suspend fun deleteById(deviceMsgId: String) = Unit
         override suspend fun deleteByIds(deviceMsgIds: List<String>) = Unit
         override suspend fun deleteAll() = Unit

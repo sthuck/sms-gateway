@@ -391,6 +391,7 @@ class PairingRepositoryTest {
             rows.incrementAndGet()
             return 1L
         }
+        override suspend fun sqliteRowId(deviceMsgId: String): Long? = 1L
         override suspend fun deleteById(deviceMsgId: String) = Unit
         override suspend fun deleteByIds(deviceMsgIds: List<String>) = Unit
         override suspend fun deleteAll() {

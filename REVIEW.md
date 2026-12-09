@@ -585,3 +585,13 @@ Source: [PR #37](https://github.com/sthuck/sms-gateway/pull/37) review. Both row
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-09 | Web | `web/src/test/fake-api.ts` (AI opt-out handlers: `OPTOUT_PATTERN_RE`, `normalizeOptout`) (status open) | medium | The fake API's pattern regex is ASCII-only and its normaliser is a lowercase/strip, so it rejects Hebrew and other Unicode letters and skips NFKC and IL phone normalisation. The backend allows `\p{L}\p{N}` (`backend/src/domain/ai/optout-pattern.ts:27`), so tests built on the fake can diverge from real behaviour (for example a Hebrew pattern the server accepts is a 400 in the fake). | Mirror the backend: allow `/^[\p{L}\p{N}+._\- ()]+\*?$/u`, apply NFKC, and normalise IL phone numbers like `parseAiOptoutPattern`; add a Hebrew-pattern test. |
 | 2026-12-09 | Web | `web/src/ai-optouts/` imports from `web/src/streams/` (status open) | medium | The AI opt-out feature imports `settle`, `runMutation`, `FetchOutcome`, `StreamActionFailure`, `FieldErrorText` and the error-path helpers from the streams feature. A feature depending on another feature's internals makes both harder to change. | Move the generic helpers (outcomes, action failure, field-error text and path grouping) into a shared module such as `web/src/api/` or `web/src/forms/`, then import from there in both features. |
+
+## STH-117 — Android debug logging (PR #45) remaining minors
+
+Source: [PR #45 review](https://github.com/sthuck/sms-gateway/pull/45#pullrequestreview-6269413158). MEDIUM items (privacy scan span, no `device_msg_id`/`contentKey` in logs, no `e.message`, SenderMask digit runs, DEBUG gating) were fixed before merge per Dev Manager. Remaining minors not covered by that batch:
+
+| Date | Area | Location | Severity | Description | Suggestion |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-09 | Android | `SmsReceiver` coroutine catch | minor | The catch around reassemble/enqueue swallows failures and finishes `goAsync`; there is no retry beyond the ERROR log (SMS is dropped either way). | Acceptable; optional local metric / counter if undiagnosed drops become common. |
+| 2026-12-09 | Android | `SenderMask` short codes | minor | Digit runs of **4 or fewer** stay as-is by design (short codes). Documented in `android/README.md` Debugging capture. | Keep; do not mask short codes. |
+| 2026-12-09 | Android | PR #45 Self-check | minor | Review noted the “CI build + instrumented” checklist row was unticked while CI was already green at `f54a267`. | Keep the checklist in sync with CI on each push. |

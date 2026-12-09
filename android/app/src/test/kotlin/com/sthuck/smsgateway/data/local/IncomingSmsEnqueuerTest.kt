@@ -87,16 +87,26 @@ class IncomingSmsEnqueuerTest {
             rows.filter { !it.parked && it.createdAtEpochMs < cutoffEpochMs }
         override suspend fun getOldestPending(limit: Int) =
             rows.filter { !it.parked }.sortedBy { it.createdAtEpochMs }.take(limit)
+        private val rowIdsByDeviceMsgId = mutableMapOf<String, Long>()
+        private var nextRowId = 1L
+
         override suspend fun insert(message: QueuedMessageEntity): Long {
             if (rows.any { it.deviceMsgId == message.deviceMsgId }) return -1L
+            val rowId = nextRowId++
             rows += message
-            return 1L
+            rowIdsByDeviceMsgId[message.deviceMsgId] = rowId
+            return rowId
         }
+
+        override suspend fun sqliteRowId(deviceMsgId: String): Long? = rowIdsByDeviceMsgId[deviceMsgId]
+
         override suspend fun deleteById(deviceMsgId: String) {
             rows.removeAll { it.deviceMsgId == deviceMsgId }
+            rowIdsByDeviceMsgId.remove(deviceMsgId)
         }
         override suspend fun deleteByIds(deviceMsgIds: List<String>) {
             rows.removeAll { it.deviceMsgId in deviceMsgIds }
+            deviceMsgIds.forEach { rowIdsByDeviceMsgId.remove(it) }
         }
         override suspend fun deleteAll() = rows.clear()
         override suspend fun park(deviceMsgId: String, error: String, nowEpochMs: Long) {

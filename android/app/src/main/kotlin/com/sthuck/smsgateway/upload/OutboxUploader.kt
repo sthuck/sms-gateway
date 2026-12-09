@@ -100,7 +100,7 @@ class OutboxUploader @Inject constructor(
             if (IncomingSmsMapper.unicodeLength(row.body) > UploadDefaults.MAX_BODY_CHARS) {
                 val reason =
                     "body_too_large: body exceeds ${UploadDefaults.MAX_BODY_CHARS} Unicode characters"
-                parkLogged(row.deviceMsgId, reason, nowEpochMs)
+                parkLogged(row, reason, nowEpochMs)
             } else {
                 uploadable += row
             }
@@ -117,7 +117,7 @@ class OutboxUploader @Inject constructor(
         if (pack.singleItemExceedsLimit) {
             val row = pack.rows.single()
             parkLogged(
-                row.deviceMsgId,
+                row,
                 "payload_too_large: single message JSON exceeds 1 MiB",
                 nowEpochMs,
             )
@@ -125,9 +125,10 @@ class OutboxUploader @Inject constructor(
         }
         if (pack.rows.isEmpty()) return UploadPassResult.Idle
 
+        val rowIds = rowIdsFor(pack.rows)
         SmsGwLog.i(
             SmsGwTags.UPLOAD,
-            "Batch upload size=${pack.rows.size} deviceMsgIds=${pack.rows.map { it.deviceMsgId }}",
+            "Batch upload size=${pack.rows.size} rowIds=$rowIds",
         )
         return try {
             val response = deviceApi.ingestMessageBatch(pack.request)
@@ -146,13 +147,14 @@ class OutboxUploader @Inject constructor(
                     BatchItemStatus.Rejected -> {
                         val detail = item.error?.let { "${it.code}: ${it.detail}" }
                             ?: "rejected"
-                        parkLogged(row.deviceMsgId, detail, nowEpochMs)
+                        parkLogged(row, detail, nowEpochMs)
                     }
                     null -> {
                         val delay = backoffMs(row.attemptCount)
+                        val rowId = dao.sqliteRowId(row.deviceMsgId) ?: -1L
                         SmsGwLog.w(
                             SmsGwTags.UPLOAD,
-                            "Missing result for ${row.deviceMsgId}; retry delayMs=$delay",
+                            "Missing result for rowId=$rowId; retry delayMs=$delay",
                         )
                         dao.markRetry(
                             deviceMsgIds = listOf(row.deviceMsgId),
@@ -183,8 +185,9 @@ class OutboxUploader @Inject constructor(
             scheduleRetry(pack.rows, nowEpochMs, "network_error")
             UploadPassResult.RetryLater("network_error")
         } catch (e: Exception) {
-            scheduleRetry(pack.rows, nowEpochMs, e.message ?: "upload_failed")
-            UploadPassResult.RetryLater(e.message ?: "upload_failed")
+            val reason = e::class.java.simpleName
+            scheduleRetry(pack.rows, nowEpochMs, reason)
+            UploadPassResult.RetryLater(reason)
         }
     }
 
@@ -254,7 +257,7 @@ class OutboxUploader @Inject constructor(
                 checkNotNull(problem)
                 val detail = problem.detail ?: problem.title ?: "signature rejected"
                 for (row in rows) {
-                    parkLogged(row.deviceMsgId, "$code: $detail", nowEpochMs)
+                    parkLogged(row, "$code: $detail", nowEpochMs)
                 }
                 return UploadPassResult.MorePending
             }
@@ -265,7 +268,7 @@ class OutboxUploader @Inject constructor(
             ProblemCodes.PAYLOAD_TOO_LARGE, ProblemCodes.BATCH_TOO_LARGE -> {
                 if (rows.size == 1) {
                     parkLogged(
-                        rows.single().deviceMsgId,
+                        rows.single(),
                         "$code: cannot split further",
                         nowEpochMs,
                     )
@@ -304,7 +307,7 @@ class OutboxUploader @Inject constructor(
                 val detail = problem?.detail ?: problem?.title ?: "http_${e.code()}"
                 for (row in rows) {
                     parkLogged(
-                        row.deviceMsgId,
+                        row,
                         "${code ?: "http_${e.code()}"}: $detail",
                         nowEpochMs,
                     )
@@ -330,7 +333,7 @@ class OutboxUploader @Inject constructor(
                     BatchItemStatus.Rejected -> {
                         val err = byId[row.deviceMsgId]?.error
                         parkLogged(
-                            row.deviceMsgId,
+                            row,
                             err?.let { "${it.code}: ${it.detail}" } ?: "rejected",
                             nowEpochMs,
                         )
@@ -350,16 +353,23 @@ class OutboxUploader @Inject constructor(
         } catch (_: IOException) {
             scheduleRetry(pack.rows, nowEpochMs, "network_error")
             UploadPassResult.RetryLater("network_error")
+        } catch (e: Exception) {
+            val reason = e::class.java.simpleName
+            scheduleRetry(pack.rows, nowEpochMs, reason)
+            UploadPassResult.RetryLater(reason)
         }
     }
 
     private suspend fun parkLogged(
-        deviceMsgId: String,
+        row: QueuedMessageEntity,
         reason: String,
         nowEpochMs: Long,
     ) {
-        SmsGwLog.w(SmsGwTags.UPLOAD, "Parked deviceMsgId=$deviceMsgId reason=$reason")
-        dao.park(deviceMsgId, reason, nowEpochMs)
+        val rowId = dao.sqliteRowId(row.deviceMsgId) ?: -1L
+        // Persist full reason for the status UI; log only the code / stable prefix.
+        val logReason = reason.substringBefore(':').trim().ifEmpty { reason }
+        SmsGwLog.w(SmsGwTags.UPLOAD, "Parked rowId=$rowId reason=$logReason")
+        dao.park(row.deviceMsgId, reason, nowEpochMs)
     }
 
     private suspend fun scheduleRetry(
@@ -370,10 +380,11 @@ class OutboxUploader @Inject constructor(
     ) {
         if (rows.isEmpty()) return
         val delay = delayMs ?: backoffMs(rows.minOf { it.attemptCount })
+        val rowIds = rowIdsFor(rows)
         SmsGwLog.i(
             SmsGwTags.UPLOAD,
             "Retry/backoff rows=${rows.size} delayMs=$delay reason=${error ?: "(none)"} " +
-                "ids=${rows.map { it.deviceMsgId }}",
+                "rowIds=$rowIds",
         )
         dao.markRetry(
             deviceMsgIds = rows.map { it.deviceMsgId },
@@ -381,6 +392,9 @@ class OutboxUploader @Inject constructor(
             error = error,
         )
     }
+
+    private suspend fun rowIdsFor(rows: List<QueuedMessageEntity>): List<Long> =
+        rows.map { dao.sqliteRowId(it.deviceMsgId) ?: -1L }
 
     private fun parseProblem(e: HttpException): Problem? {
         val body = e.response()?.errorBody()?.string() ?: return null

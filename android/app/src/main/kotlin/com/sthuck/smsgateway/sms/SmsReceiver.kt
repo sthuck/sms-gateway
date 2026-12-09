@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.util.UUID
 import javax.inject.Inject
 
 /**
@@ -32,25 +33,25 @@ class SmsReceiver : BroadcastReceiver() {
     lateinit var permissionStore: SmsPermissionStore
 
     override fun onReceive(context: Context, intent: Intent) {
-        val action = intent.action ?: "(null)"
-        // Telephony.Sms.Intents.EXTRA_FORMAT == "format" (3gpp / 3gpp2).
-        val format = intent.getStringExtra("format") ?: "(unknown)"
-        @Suppress("DEPRECATION")
-        val rawPduCount = (intent.extras?.get("pdus") as? Array<*>)?.size
-        val simSlot = simSlotResolver.resolve(intent)
-        val subscriptionExtra = if (intent.hasExtra("subscription")) {
-            intent.getIntExtra("subscription", -1).toString()
-        } else {
-            "n/a"
-        }
-
-        SmsGwLog.i(
-            SmsGwTags.RECEIVER,
-            "onReceive action=$action format=$format rawPduCount=${rawPduCount ?: "n/a"} " +
-                "simSlot=${simSlot ?: "null"} subscription=$subscriptionExtra",
-        )
-
         try {
+            val action = intent.action ?: "(null)"
+            // Telephony.Sms.Intents.EXTRA_FORMAT == "format" (3gpp / 3gpp2).
+            val format = intent.getStringExtra("format") ?: "(unknown)"
+            @Suppress("DEPRECATION")
+            val rawPduCount = (intent.extras?.get("pdus") as? Array<*>)?.size
+            val simSlot = simSlotResolver.resolve(intent)
+            val subscriptionExtra = if (intent.hasExtra("subscription")) {
+                intent.getIntExtra("subscription", -1).toString()
+            } else {
+                "n/a"
+            }
+
+            SmsGwLog.i(
+                SmsGwTags.RECEIVER,
+                "onReceive action=$action format=$format rawPduCount=${rawPduCount ?: "n/a"} " +
+                    "simSlot=${simSlot ?: "null"} subscription=$subscriptionExtra",
+            )
+
             if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) {
                 SmsGwLog.d(SmsGwTags.RECEIVER, "Ignoring non-SMS_RECEIVED action")
                 return
@@ -89,18 +90,20 @@ class SmsReceiver : BroadcastReceiver() {
             scope.launch {
                 try {
                     IncomingSmsMapper.reassemble(parts, simSlot).forEach { assembled ->
+                        val corr = UUID.randomUUID().toString()
                         SmsGwLog.d(
                             SmsGwTags.RECEIVER,
-                            "Enqueue assembled sender=${SenderMask.mask(assembled.sender)} " +
+                            "Enqueue assembled corr=$corr " +
+                                "sender=${SenderMask.mask(assembled.sender)} " +
                                 "bodyLen=${IncomingSmsMapper.unicodeLength(assembled.body)} " +
-                                "contentKey=${assembled.contentKey} simSlot=${assembled.simSlot}",
+                                "simSlot=${assembled.simSlot}",
                         )
-                        enqueuer.enqueue(assembled)
+                        enqueuer.enqueue(assembled, corr = corr)
                     }
                 } catch (e: Exception) {
                     SmsGwLog.e(
                         SmsGwTags.RECEIVER,
-                        "Failed while reassembling/enqueueing SMS: ${e.javaClass.simpleName}",
+                        "Failed while reassembling/enqueueing SMS: ${e::class.java.simpleName}",
                         e,
                     )
                 } finally {
@@ -110,7 +113,7 @@ class SmsReceiver : BroadcastReceiver() {
         } catch (e: Exception) {
             SmsGwLog.e(
                 SmsGwTags.RECEIVER,
-                "onReceive failed: ${e.javaClass.simpleName}",
+                "onReceive failed: ${e::class.java.simpleName}",
                 e,
             )
         }
