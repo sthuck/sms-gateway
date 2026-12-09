@@ -389,6 +389,65 @@ data migration. Operators who want a clean definition should PATCH a
 non-empty rule set (or delete the stream) via the owner API. Mode `ai`
 streams may keep `[]`.
 
+## Limits
+
+Every clamp and cap the backend enforces. Keep this table, the OpenAPI contract and the code in step (see the self-check in `AGENTS.md`). Rate-limit values marked env are the defaults and can be overridden.
+
+### Page sizes
+
+| Limit                                   | Default / max                                                                                     | Enforced in                                                                                                                             |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/streams` `limit`               | 50 / 100. Applies to **own** streams only; streams shared with the caller are appended unbounded. | `backend/src/application/use-cases/list-streams.ts` (400 outside 1..100)                                                                |
+| `GET /v1/streams/{id}/messages` `limit` | 50 / 200                                                                                          | `backend/src/application/use-cases/list-stream-messages.ts` (400 outside 1..200; requests `limit + 1` rows for the `next_cursor` probe) |
+| Shared stream page SQL clamp            | 1..201 rows (200 + 1 probe)                                                                       | `app.shared_stream_page` in `backend/drizzle/0011_shared_stream_page_limit.sql` (0006 clamped to 101)                                   |
+| `GET /v1/messages` `limit`              | 50 / 200                                                                                          | `backend/src/application/use-cases/list-messages.ts`                                                                                    |
+| `GET /v1/messages` `q` search           | scan at most 500 ciphertext rows, 2 s budget, `q` up to 200 chars                                 | `list-messages.ts` (`MAX_MESSAGE_SEARCH_SCAN`, `MESSAGE_SEARCH_BUDGET_MS`, `MAX_MESSAGE_SEARCH_QUERY_LEN`)                              |
+| `GET /v1/devices` `limit`               | 50 / 200                                                                                          | `backend/src/application/use-cases/list-devices.ts`                                                                                     |
+| `POST /v1/streams:preview` `limit`      | 500 / 500                                                                                         | `backend/src/application/use-cases/preview-stream.ts`                                                                                   |
+
+### Sharing caps and rate limits
+
+| Limit                                                 | Value        | Enforced in                                                                                                                                      |
+| ----------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Live shares per stream (non-expired pending + active) | 10           | `MAX_SHARES_PER_STREAM` in `backend/src/domain/share/invite.ts`; counted in `backend/src/adapters/db-postgres/share-repository.ts`               |
+| Pending invites per owner (non-expired)               | 25           | `MAX_PENDING_SHARES_PER_OWNER`, same files                                                                                                       |
+| Invite attempts per owner                             | 20 / hour    | `SHARE_INVITES_PER_HOUR` in `invite.ts`; `backend/src/adapters/db-postgres/pg-share-invite-rate-limiter.ts` (`app.rate_limit_buckets`, row lock) |
+| Shared-stream page reads per viewer                   | 120 / minute | `SHARE_READS_PER_MINUTE` in `invite.ts`; `pg-share-read-rate-limiter.ts` (`app.rate_limit_buckets`, row lock)                                    |
+| Invite lifetime                                       | 14 days      | `SHARE_INVITE_TTL_MS` in `invite.ts`                                                                                                             |
+| Invitee email length                                  | 3..320 chars | `normalizeInviteEmail` in `invite.ts`                                                                                                            |
+
+The per-stream and pending-per-owner caps are a `COUNT` followed by an `INSERT` in one `READ COMMITTED` transaction with no row lock on the stream or owner, and the unique indexes only cover `(stream_id, invitee_email)` and `(stream_id, grantee_id)`. Concurrent invites can therefore overshoot a cap by the number of in-flight requests (a Backend ticket is being filed). The hourly invite and read rate limits do lock their bucket row (`FOR UPDATE`).
+
+### Stream definitions
+
+| Limit                              | Value              | Enforced in                                               |
+| ---------------------------------- | ------------------ | --------------------------------------------------------- |
+| Rule nesting depth / total nodes   | 8 / 64             | `backend/src/domain/stream/types.ts`, `validate-rules.ts` |
+| Regex pattern / haystack length    | 256 / 32 768 chars | `types.ts`; `backend/src/adapters/re2/re2-compiler.ts`    |
+| Keywords per rule / keyword length | 32 / 64 chars      | `types.ts`                                                |
+| Sender value length                | 64 chars           | `types.ts`                                                |
+| Stream name / AI prompt length     | 120 / 4 000 chars  | `types.ts`                                                |
+
+### Devices, ingestion and tokens
+
+| Limit                                          | Value                                              | Enforced in                                                                              |
+| ---------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Messages per batch                             | 100                                                | `MAX_BATCH_MESSAGES` in `backend/src/domain/message/types.ts`; `ingest-message-batch.ts` |
+| Request body                                   | 1 048 576 bytes (1 MiB)                            | `MAX_BODY_BYTES` in `backend/src/adapters/device-crypto/signing.ts`; `raw-body.ts`       |
+| Message `body` / `device_msg_id`               | 32 768 chars / 128 chars                           | `backend/src/domain/message/types.ts`                                                    |
+| Ingest requests per device (env)               | 60 / minute                                        | `INGEST_RATE_LIMIT_PER_DEVICE`, `backend/src/adapters/ingest/config.ts`                  |
+| Ingested messages per device (env)             | 10 000 / hour                                      | `INGEST_MESSAGE_RATE_LIMIT`, `config.ts`                                                 |
+| Pairing attempts per IP (env)                  | 10 / 60 s                                          | `PAIR_RATE_LIMIT_PER_IP`, `backend/src/adapters/db-postgres/rate-limit.ts`               |
+| Invalid pairing codes, global (env)            | 120 / 60 s                                         | `PAIR_GLOBAL_INVALID_LIMIT`                                                              |
+| Invalid pairing codes per IP before lock (env) | 20, then locked 900 s                              | `PAIR_IP_INVALID_LOCK_THRESHOLD`, `PAIR_IP_INVALID_LOCK_SEC`                             |
+| Device signature clock skew / replay window    | 300 s / 360 s                                      | `backend/src/adapters/device-crypto/signing.ts`                                          |
+| Pairing code lifetime                          | 5 minutes                                          | `PAIRING_CODE_TTL_SECONDS` in `backend/src/domain/device/pairing.ts`                     |
+| Access header pass-through                     | 8 headers, 2 048 JSON bytes, name 128, value 1 024 | `backend/src/domain/access-headers.ts`                                                   |
+| PAT name / expiry                              | 120 chars / 1..366 days                            | `backend/src/domain/auth/access-token.ts`                                                |
+| Device name                                    | 120 chars                                          | `backend/src/application/use-cases/rename-device.ts`                                     |
+
+Stream list note: the contract describes `limit` 1..100 for `GET /v1/streams`, but the code applies it to the caller's own streams only, so a response can hold more than `limit` items when streams are shared with the caller.
+
 ## Indexes (selected)
 
 - `messages (owner_id, received_at DESC)`
