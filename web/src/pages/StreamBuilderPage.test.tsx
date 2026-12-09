@@ -286,6 +286,8 @@ describe("StreamBuilderPage", () => {
     renderStreams(api as MockApi, "/streams/new");
 
     await user.type(await screen.findByLabelText("Name"), "Bad");
+    await user.click(screen.getByRole("button", { name: "Add condition" }));
+    await user.type(screen.getByLabelText("Sender value"), "BANK");
     await user.click(screen.getByRole("button", { name: "Create stream" }));
 
     expect(await screen.findByText("must be at most 120 characters")).toBeInTheDocument();
@@ -464,5 +466,106 @@ describe("StreamBuilderPage", () => {
     await user.click(screen.getAllByRole("button", { name: "Remove condition" })[0] as HTMLElement);
     expect(screen.getByLabelText("Sender value")).toBe(second);
     expect(screen.getByLabelText("Sender value")).toHaveValue("two");
+  });
+
+  describe("conditions are required for rules and hybrid streams (STH-105)", () => {
+    const REQUIRED = "Add at least one condition.";
+    // The fieldset and the rule group are both named "Conditions"; this is the rule group.
+    const conditions = () =>
+      screen
+        .getAllByRole("group", { name: "Conditions" })
+        .find((element) => element.classList.contains("rule-root")) as HTMLElement;
+
+    it("does not show the message on a fresh form, then blocks saving a new rules draft", async () => {
+      mockReads();
+      const user = setup();
+      renderStreams(api as MockApi, "/streams/new");
+
+      await user.type(await screen.findByLabelText("Name"), "No rules");
+      expect(screen.queryByText(REQUIRED)).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Create stream" }));
+
+      expect(await within(conditions()).findByText(REQUIRED)).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent(REQUIRED);
+      expect(conditions()).toHaveAccessibleDescription(REQUIRED);
+      expect(api.post.mock.calls.filter(([path]) => path === "/v1/streams")).toHaveLength(0);
+
+      await user.click(screen.getByRole("button", { name: "Add condition" }));
+      await waitFor(() => expect(screen.queryByText(REQUIRED)).not.toBeInTheDocument());
+    });
+
+    it("blocks saving a hybrid stream that has no conditions", async () => {
+      const hybrid = makeStream({ mode: "hybrid", rules_json: [] });
+      mockReads(hybrid);
+      const user = setup();
+      renderStreams(api as MockApi, `/streams/${hybrid.id}/edit`);
+
+      const name = await screen.findByLabelText("Name");
+      await user.clear(name);
+      await user.type(name, "Renamed hybrid");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(await within(conditions()).findByText(REQUIRED)).toBeInTheDocument();
+      expect(api.patch).not.toHaveBeenCalled();
+    });
+
+    it("blocks saving after the last condition is removed on edit", async () => {
+      const existing = makeStream();
+      mockReads(existing);
+      const user = setup();
+      renderStreams(api as MockApi, `/streams/${existing.id}/edit`);
+
+      await user.click(await screen.findByRole("button", { name: "Remove condition" }));
+      expect(await within(conditions()).findByText(REQUIRED)).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+      expect(api.patch).not.toHaveBeenCalled();
+      expect(screen.queryByRole("heading", { name: existing.name })).not.toBeInTheDocument();
+    });
+
+    it("lets an AI stream save with no conditions", async () => {
+      const ai = makeStream({ mode: "ai", rules_json: [], ai_prompt: "codes" });
+      mockReads(ai);
+      const user = setup();
+      renderStreams(api as MockApi, `/streams/${ai.id}/edit`);
+
+      const name = await screen.findByLabelText("Name");
+      await user.clear(name);
+      await user.type(name, "AI renamed");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() => {
+        expect(api.patch).toHaveBeenCalledWith(`/v1/streams/${ai.id}`, { name: "AI renamed" });
+      });
+      expect(screen.queryByText(REQUIRED)).not.toBeInTheDocument();
+    });
+
+    it.each(["rules", "rules_json"])(
+      "renders a server 400 at path '%s' inline at the conditions, not in the summary",
+      async (path) => {
+        mockReads();
+        api.post.mockImplementation(async (apiPath: string) => {
+          if (apiPath === PREVIEW_PATH) return makePreview();
+          throw new ApiError(400, "Invalid stream definition", {
+            code: "invalid_request",
+            errors: [{ path, message: "at least one rule is required" }],
+          });
+        });
+        const user = setup();
+        renderStreams(api as MockApi, "/streams/new");
+
+        await user.type(await screen.findByLabelText("Name"), "Server says no");
+        await user.click(screen.getByRole("button", { name: "Add condition" }));
+        await user.type(screen.getByLabelText("Sender value"), "BANK");
+        await user.click(screen.getByRole("button", { name: "Create stream" }));
+
+        const message = await within(conditions()).findByText("at least one rule is required");
+        expect(message).toBeInTheDocument();
+        expect(conditions()).toHaveAccessibleDescription("at least one rule is required");
+        expect(screen.queryByText(new RegExp(`^${path}:`))).not.toBeInTheDocument();
+      },
+    );
   });
 });
