@@ -2,6 +2,7 @@
 import { execSync } from "node:child_process";
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
+import { contractDocsPlugin } from "./vite-plugins/contract-docs";
 
 const apiProxyTarget = process.env.VITE_DEV_API_PROXY ?? "http://127.0.0.1:8080";
 
@@ -29,7 +30,7 @@ function resolveBuildVersion(explicit: string | undefined): string {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "VITE_");
   return {
-    plugins: [react()],
+    plugins: [react(), contractDocsPlugin()],
     define: {
       "import.meta.env.VITE_APP_VERSION": JSON.stringify(
         resolveBuildVersion(process.env.VITE_APP_VERSION ?? env.VITE_APP_VERSION),

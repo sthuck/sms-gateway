@@ -568,3 +568,12 @@ Source: [PR #38 review 6266075238](https://github.com/sthuck/sms-gateway/pull/38
 | 2026-12-09 | Backend | `schema-equivalence.mjs` / `resetSchema` | minor | Cluster-global `REVOKE sms_audit_retention FROM sms_app` can race if two CI jobs share one Postgres cluster and interleave with a retention test. | Prefer per-DB cleanup or document single-tenant CI Postgres. |
 | 2026-12-09 | Backend | `purgeAuditLogBatch` pool client | minor | If `ROLLBACK` itself fails, `client.release()` still returns the connection without discard (tiny chance of a poisoned pooled connection). | `release(true)` / destroy on rollback failure. |
 | 2026-12-09 | Backend | `audit-api.test.ts` export privacy | minor | JSON export asserts grantee `ip` is null but not `user_agent`; CSV export is not asserted for either (shared redaction path makes this low risk). | Assert both fields on JSON and CSV. |
+
+## 2026-12-09 — PR #37 (STH-29 AI opt-out settings page) follow-ups
+
+Source: [PR #37](https://github.com/sthuck/sms-gateway/pull/37) review. Both rows are open.
+
+| Date | Area | Location | Severity | Description | Suggestion |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-09 | Web | `web/src/test/fake-api.ts` (AI opt-out handlers: `OPTOUT_PATTERN_RE`, `normalizeOptout`) (status open) | medium | The fake API's pattern regex is ASCII-only and its normaliser is a lowercase/strip, so it rejects Hebrew and other Unicode letters and skips NFKC and IL phone normalisation. The backend allows `\p{L}\p{N}` (`backend/src/domain/ai/optout-pattern.ts:27`), so tests built on the fake can diverge from real behaviour (for example a Hebrew pattern the server accepts is a 400 in the fake). | Mirror the backend: allow `/^[\p{L}\p{N}+._\- ()]+\*?$/u`, apply NFKC, and normalise IL phone numbers like `parseAiOptoutPattern`; add a Hebrew-pattern test. |
+| 2026-12-09 | Web | `web/src/ai-optouts/` imports from `web/src/streams/` (status open) | medium | The AI opt-out feature imports `settle`, `runMutation`, `FetchOutcome`, `StreamActionFailure`, `FieldErrorText` and the error-path helpers from the streams feature. A feature depending on another feature's internals makes both harder to change. | Move the generic helpers (outcomes, action failure, field-error text and path grouping) into a shared module such as `web/src/api/` or `web/src/forms/`, then import from there in both features. |

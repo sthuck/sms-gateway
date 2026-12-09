@@ -12,6 +12,7 @@ import { InboxPage } from "./pages/InboxPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MessageDetailPage } from "./pages/MessageDetailPage";
 import { PairingPage } from "./pages/PairingPage";
+import { ApiDocsPage } from "./pages/ApiDocsPage";
 import { TokensPage } from "./pages/TokensPage";
 import { pendingInvitesLoader } from "./streams/incoming-loaders";
 import { sharedWithMeRoutes } from "./streams/shared-routes";
@@ -51,6 +52,7 @@ export function createAppRoutes(options: AppRouteOptions): RouteObject[] {
                 { path: "devices", element: <DevicesPage /> },
                 { path: "devices/pair", element: <PairingPage /> },
                 { path: "tokens", element: <TokensPage /> },
+                { path: "docs", element: <ApiDocsPage /> },
                 ...streamRoutes(routeApi, options),
                 ...(options.aiEnabled ? aiOptoutRoutes(routeApi) : []),
                 ...(options.sharingEnabled ? sharedWithMeRoutes(routeApi) : []),

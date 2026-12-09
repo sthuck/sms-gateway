@@ -29,6 +29,7 @@ export function AppLayout({ aiOptouts = false, version = config.appVersion }: Pr
           {invites ? <SharedWithMeLink pendingInvites={invites.pendingInvites} /> : null}
           <Link to="/devices">Devices</Link>
           <Link to="/tokens">Tokens</Link>
+          <Link to="/docs">API &amp; MCP</Link>
           {aiOptouts ? <Link to="/settings/ai-optouts">AI opt-outs</Link> : null}
           <Link to="/devices/pair">Add device</Link>
         </nav>
