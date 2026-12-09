@@ -35,5 +35,4 @@ SET last_membership_seq = COALESCE((
 ), 0);--> statement-breakpoint
 ALTER TABLE "stream_membership" ALTER COLUMN "membership_seq" SET NOT NULL;--> statement-breakpoint
 ALTER TABLE "stream_membership" ADD CONSTRAINT "stream_membership_seq_positive" CHECK ("stream_membership"."membership_seq" >= 1);--> statement-breakpoint
-ALTER TABLE "stream_membership" ADD CONSTRAINT "stream_membership_stream_seq_unique" UNIQUE("stream_id","membership_seq");--> statement-breakpoint
-CREATE INDEX "idx_stream_membership_stream_seq" ON "stream_membership" USING btree ("stream_id","membership_seq");
+ALTER TABLE "stream_membership" ADD CONSTRAINT "stream_membership_stream_seq_unique" UNIQUE("stream_id","membership_seq");

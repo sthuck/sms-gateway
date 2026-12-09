@@ -174,23 +174,23 @@ erDiagram
 
 ## Tables
 
-| Table | Notes |
-| --- | --- |
-| `users` | `owner_id` equals `id` (CHECK + BEFORE INSERT trigger). Not keyed by a single IdP subject. |
-| `user_identities` | Maps `(issuer, sub)` → `users.id`, UNIQUE `(issuer, sub)`. Lets Authentik / generic OIDC stay switchable (STH-9). |
-| `sessions` | Web UI server-side sessions (STH-9). Store only `session_id_hash` / `csrf_token_hash`; revoke on logout. |
-| `devices` | `status`: `active` \| `revoked`. |
-| `device_credentials` | One active credential row per device; ES256 SPKI public key per `docs/contracts/device-signing.md`. |
-| `pairing_codes` | Short-lived, single-use. **Store only `code_hash`**, never the plaintext code. |
-| `messages` | UNIQUE `(device_id, device_msg_id)` (idempotency). `device_msg_id` ≤ 128 chars. |
-| `streams` | `mode`: `rules` \| `ai` \| `hybrid`. `last_membership_seq` is the high-water mark for commit-ordered membership sequence allocation (STH-80). |
-| `stream_membership` | Composite PK `(stream_id, message_id)`; `owner_id` denormalised for RLS. `membership_seq` is a per-stream monotonic join sequence (unique with `stream_id`) used by resume/poll cursors (`order=sequence`). |
-| `stream_shares` | Per-stream read-only sharing (Phase 7 / STH-68). `status`: `pending` \| `active` \| `declined` \| `revoked`. RLS on stream `owner_id`; grantee access via `SECURITY DEFINER` only. See `docs/design/stream-sharing.md`. |
-| `agent_clients` | `api_key` (hash + prefix) or `oauth` (`client_id` + redirect URIs). |
-| `agent_grants` | Scopes default `stream:read`. |
-| `audit_log` | Actor is `user` \| `device` \| `agent`. |
-| `sender_ai_optout` | Per-owner sender patterns excluded from AI classification. |
-| `queue_processed_jobs` | Handler idempotency / dedupe keys (STH-12). Not for message bodies. |
+| Table                  | Notes                                                                                                                                                                                                                   |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `users`                | `owner_id` equals `id` (CHECK + BEFORE INSERT trigger). Not keyed by a single IdP subject.                                                                                                                              |
+| `user_identities`      | Maps `(issuer, sub)` → `users.id`, UNIQUE `(issuer, sub)`. Lets Authentik / generic OIDC stay switchable (STH-9).                                                                                                       |
+| `sessions`             | Web UI server-side sessions (STH-9). Store only `session_id_hash` / `csrf_token_hash`; revoke on logout.                                                                                                                |
+| `devices`              | `status`: `active` \| `revoked`.                                                                                                                                                                                        |
+| `device_credentials`   | One active credential row per device; ES256 SPKI public key per `docs/contracts/device-signing.md`.                                                                                                                     |
+| `pairing_codes`        | Short-lived, single-use. **Store only `code_hash`**, never the plaintext code.                                                                                                                                          |
+| `messages`             | UNIQUE `(device_id, device_msg_id)` (idempotency). `device_msg_id` ≤ 128 chars.                                                                                                                                         |
+| `streams`              | `mode`: `rules` \| `ai` \| `hybrid`. `last_membership_seq` is the high-water mark for commit-ordered membership sequence allocation (STH-80).                                                                           |
+| `stream_membership`    | Composite PK `(stream_id, message_id)`; `owner_id` denormalised for RLS. `membership_seq` is a per-stream monotonic join sequence (unique with `stream_id`) used by resume/poll cursors (`order=sequence`).             |
+| `stream_shares`        | Per-stream read-only sharing (Phase 7 / STH-68). `status`: `pending` \| `active` \| `declined` \| `revoked`. RLS on stream `owner_id`; grantee access via `SECURITY DEFINER` only. See `docs/design/stream-sharing.md`. |
+| `agent_clients`        | `api_key` (hash + prefix) or `oauth` (`client_id` + redirect URIs).                                                                                                                                                     |
+| `agent_grants`         | Scopes default `stream:read`.                                                                                                                                                                                           |
+| `audit_log`            | Actor is `user` \| `device` \| `agent`.                                                                                                                                                                                 |
+| `sender_ai_optout`     | Per-owner sender patterns excluded from AI classification.                                                                                                                                                              |
+| `queue_processed_jobs` | Handler idempotency / dedupe keys (STH-12). Not for message bodies.                                                                                                                                                     |
 
 Every owned table carries `owner_id` so RLS is a single predicate. Foreign
 keys use `ON DELETE CASCADE` from `users` (and along device / stream /
@@ -203,10 +203,10 @@ by `scripts/bootstrap-pgboss.mjs` after migrations; see `docs/queue.md`.
 
 ## Roles
 
-| Role | Purpose |
-| --- | --- |
+| Role                                       | Purpose                                                                                                                                                                                                                                                      |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Migrator** (`sms` in local Compose / CI) | Owns tables and the `SECURITY DEFINER` lookups, runs Drizzle migrations via `scripts/migrate.mjs`. Connect with `MIGRATE_DATABASE_URL`. A superuser locally / in CI. In production, a non-superuser owner with **`CREATEROLE` and `BYPASSRLS`** (see below). |
-| **`sms_app`** | Application / worker / MCP. `LOGIN`, **no** `BYPASSRLS`, **no** superuser. Connect with `DATABASE_URL`. |
+| **`sms_app`**                              | Application / worker / MCP. `LOGIN`, **no** `BYPASSRLS`, **no** superuser. Connect with `DATABASE_URL`.                                                                                                                                                      |
 
 ### `sms_app` password
 
@@ -258,6 +258,7 @@ DATABASE_URL=postgres://sms_app:sms_app@localhost:5432/sms
 ```sql
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 ```
+
 - **Legacy mistaken `up`:** if `public.pgmigrations` exists and the Drizzle
   journal is empty, `migrate:up` fails with `legacy DB detected: run migrate:stamp`
   instead of a raw `CREATE SCHEMA app failed`.
@@ -312,13 +313,13 @@ succeeds, but `/v1/auth/me` returns 401 (session not found), and the next login
 fails with a duplicate key on `user_identities` (identity not found). Local
 Compose and CI use a superuser migrator, so tests do not catch this.
 
-| Function | Use |
-| --- | --- |
+| Function                                | Use                                                          |
+| --------------------------------------- | ------------------------------------------------------------ |
 | `app.lookup_device_for_auth(device_id)` | Returns `owner_id`, status, public key for signature verify. |
-| `app.lookup_pairing_code(code_hash)` | Returns `owner_id` for a non-expired, unused code. |
-| `app.lookup_user_identity(issuer, sub)` | Returns `owner_id` for an OIDC identity (STH-9). |
-| `app.lookup_session(session_id_hash)` | Returns session owner / CSRF hash / expiry (STH-9). |
-| `app.lookup_user_by_email(email)` | Optional email auto-link only (`AUTO_LINK_BY_EMAIL`). |
+| `app.lookup_pairing_code(code_hash)`    | Returns `owner_id` for a non-expired, unused code.           |
+| `app.lookup_user_identity(issuer, sub)` | Returns `owner_id` for an OIDC identity (STH-9).             |
+| `app.lookup_session(session_id_hash)`   | Returns session owner / CSRF hash / expiry (STH-9).          |
+| `app.lookup_user_by_email(email)`       | Optional email auto-link only (`AUTO_LINK_BY_EMAIL`).        |
 
 Shared (non-RLS) support tables in schema `app` for multi-instance device auth
 (STH-14): `app.device_replay_cache` (nonce/signature TTL 360 s) and
@@ -343,14 +344,14 @@ same migrator-owned `SECURITY DEFINER` pattern (pinned `search_path`,
 authenticated user id from session, JWT, or PAT — never client input.
 See `docs/design/stream-sharing.md` and `docs/adr/0004-stream-sharing.md`.
 
-| Function | Use |
-| --- | --- |
-| `app.share_list_incoming(viewer)` | Pending invites and active shares for the viewer (share id, stream id/name, inviter display name/email, status, dates). |
-| `app.shared_stream_list(viewer)` | Viewer's `active` shares as stream-list entries (stream id, name, owner display name/email) for merging into `GET /v1/streams`. |
-| `app.share_respond(viewer, share_id, accept)` | Accept or decline a pending, non-expired invite claimed by the viewer. |
-| `app.share_leave(viewer, share_id)` | Grantee leaves an `active` share. |
-| `app.claim_pending_shares(viewer, account_email)` | At login, bind pending invites whose `invitee_email` matches the account email (case-insensitive). No `email_verified` check in v1. |
-| `app.shared_stream_page(viewer, stream_id, limit, cursor, ip)` | Sole cross-tenant message read. Requires an `active` share; joins `stream_membership` to `messages`; returns ciphertext + decrypt context (`owner_id`, `device_id`, `device_msg_id`); writes `share.read` audit and bumps `last_read_at` in the same transaction. |
+| Function                                                       | Use                                                                                                                                                                                                                                                                                                                                           |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.share_list_incoming(viewer)`                              | Pending invites and active shares for the viewer (share id, stream id/name, inviter display name/email, status, dates).                                                                                                                                                                                                                       |
+| `app.shared_stream_list(viewer)`                               | Viewer's `active` shares as stream-list entries (stream id, name, owner display name/email) for merging into `GET /v1/streams`.                                                                                                                                                                                                               |
+| `app.share_respond(viewer, share_id, accept)`                  | Accept or decline a pending, non-expired invite claimed by the viewer.                                                                                                                                                                                                                                                                        |
+| `app.share_leave(viewer, share_id)`                            | Grantee leaves an `active` share.                                                                                                                                                                                                                                                                                                             |
+| `app.claim_pending_shares(viewer, account_email)`              | At login, bind pending invites whose `invitee_email` matches the account email (case-insensitive). No `email_verified` check in v1.                                                                                                                                                                                                           |
+| `app.shared_stream_page(viewer, stream_id, limit, cursor, ip)` | Sole cross-tenant message read. Requires an `active` share; joins `stream_membership` to `messages`; returns ciphertext + decrypt context (`owner_id`, `device_id`, `device_msg_id`) **and** `membership_seq` (STH-80); writes `share.read` audit and bumps `last_read_at` in the same transaction. Resume/`order` must match the owner path. |
 
 ## Membership sequence allocation (STH-80)
 
@@ -382,7 +383,7 @@ agent/MCP resume uses `order=sequence` on `membership_seq ASC`.
 - `messages (owner_id, received_at DESC)`
 - `messages (device_id, device_msg_id)` unique
 - `stream_membership (stream_id, created_at DESC)`
-- `stream_membership (stream_id, membership_seq)` (+ unique)
+- `stream_membership (stream_id, membership_seq)` unique (also serves `order=sequence` seeks)
 - `user_identities (issuer, sub)` unique
 - `pairing_codes (code_hash)` unique
 - `audit_log (owner_id, at DESC)`

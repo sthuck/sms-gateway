@@ -273,9 +273,9 @@ export const streamMembership = pgTable(
     primaryKey({ name: "stream_membership_pkey", columns: [t.streamId, t.messageId] }),
     check("stream_membership_version_positive", sql`${t.streamVersion} >= 1`),
     check("stream_membership_seq_positive", sql`${t.membershipSeq} >= 1`),
+    // UNIQUE (stream_id, membership_seq) also backs order=sequence seeks.
     unique("stream_membership_stream_seq_unique").on(t.streamId, t.membershipSeq),
     index("idx_stream_membership_stream").on(t.streamId, t.createdAt.desc().nullsFirst()),
-    index("idx_stream_membership_stream_seq").on(t.streamId, t.membershipSeq),
     index("idx_stream_membership_message").on(t.messageId),
     index("idx_stream_membership_owner").on(t.ownerId),
     pgPolicy("owner_isolation", ownerIsolation),

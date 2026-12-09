@@ -1481,27 +1481,6 @@
           "method": "btree",
           "with": {}
         },
-        "idx_stream_membership_stream_seq": {
-          "name": "idx_stream_membership_stream_seq",
-          "columns": [
-            {
-              "expression": "stream_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "membership_seq",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "idx_stream_membership_message": {
           "name": "idx_stream_membership_message",
           "columns": [
