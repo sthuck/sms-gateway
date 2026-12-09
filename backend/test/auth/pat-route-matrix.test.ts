@@ -62,8 +62,7 @@ function securedOperations(doc: OpenApiDoc): OpenApiOp[] {
       const security = op.security;
       if (!security || security.length === 0) continue;
       const xPlanned = typeof op["x-planned"] === "string" ? op["x-planned"] : undefined;
-      const xPlannedPat =
-        typeof op["x-planned-pat"] === "string" ? op["x-planned-pat"] : undefined;
+      const xPlannedPat = typeof op["x-planned-pat"] === "string" ? op["x-planned-pat"] : undefined;
       out.push({
         method: method.toUpperCase(),
         path,
