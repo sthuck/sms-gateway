@@ -22,12 +22,15 @@ erDiagram
   users ||--o{ pairing_codes : issues
   users ||--o{ messages : owns
   users ||--o{ streams : owns
+  users ||--o{ stream_shares : owns
+  users ||--o{ stream_shares : grantee
   users ||--o{ agent_clients : owns
   users ||--o{ audit_log : owns
   users ||--o{ sender_ai_optout : owns
   devices ||--|| device_credentials : has
   devices ||--o{ messages : uploads
   streams ||--o{ stream_membership : matches
+  streams ||--o{ stream_shares : shared_as
   messages ||--o{ stream_membership : member_of
   agent_clients ||--o{ agent_grants : granted
   streams ||--o{ agent_grants : scoped_to
@@ -114,6 +117,21 @@ erDiagram
     int stream_version
   }
 
+  stream_shares {
+    uuid id PK
+    uuid owner_id FK
+    uuid stream_id FK
+    text invitee_email
+    uuid grantee_id FK
+    share_status status
+    timestamptz invited_at
+    timestamptz expires_at
+    timestamptz accepted_at
+    timestamptz ended_at
+    uuid ended_by
+    timestamptz last_read_at
+  }
+
   agent_clients {
     uuid id PK
     uuid owner_id FK
@@ -165,6 +183,7 @@ erDiagram
 | `messages` | UNIQUE `(device_id, device_msg_id)` (idempotency). `device_msg_id` ≤ 128 chars. |
 | `streams` | `mode`: `rules` \| `ai` \| `hybrid`. |
 | `stream_membership` | Composite PK `(stream_id, message_id)`; `owner_id` denormalised for RLS. |
+| `stream_shares` | Per-stream read-only sharing (Phase 7 / STH-68). `status`: `pending` \| `active` \| `declined` \| `revoked`. RLS on stream `owner_id`; grantee access via `SECURITY DEFINER` only. See `docs/design/stream-sharing.md`. |
 | `agent_clients` | `api_key` (hash + prefix) or `oauth` (`client_id` + redirect URIs). |
 | `agent_grants` | Scopes default `stream:read`. |
 | `audit_log` | Actor is `user` \| `device` \| `agent`. |
@@ -313,6 +332,23 @@ Pattern:
 
 Do not broaden these functions to return message bodies or arbitrary
 rows.
+
+## Stream sharing functions (Phase 7)
+
+Grantee-side share access does **not** add a second RLS policy. It uses the
+same migrator-owned `SECURITY DEFINER` pattern (pinned `search_path`,
+`EXECUTE` only to `sms_app`). The `viewer` argument is always the
+authenticated user id from session, JWT, or PAT — never client input.
+See `docs/design/stream-sharing.md` and `docs/adr/0004-stream-sharing.md`.
+
+| Function | Use |
+| --- | --- |
+| `app.share_list_incoming(viewer)` | Pending invites and active shares for the viewer (share id, stream id/name, inviter display name/email, status, dates). |
+| `app.shared_stream_list(viewer)` | Viewer's `active` shares as stream-list entries (stream id, name, owner display name/email) for merging into `GET /v1/streams`. |
+| `app.share_respond(viewer, share_id, accept)` | Accept or decline a pending, non-expired invite claimed by the viewer. |
+| `app.share_leave(viewer, share_id)` | Grantee leaves an `active` share. |
+| `app.claim_pending_shares(viewer, account_email)` | At login, bind pending invites whose `invitee_email` matches the account email (case-insensitive). No `email_verified` check in v1. |
+| `app.shared_stream_page(viewer, stream_id, limit, cursor, ip)` | Sole cross-tenant message read. Requires an `active` share; joins `stream_membership` to `messages`; returns ciphertext + decrypt context (`owner_id`, `device_id`, `device_msg_id`); writes `share.read` audit and bumps `last_read_at` in the same transaction. |
 
 ## Indexes (selected)
 

@@ -1,8 +1,10 @@
 # Agent access (owner PATs)
 
 Long-lived personal access tokens let a script or AI agent **read** an owner's
-full SMS inbox. PATs are read-only: they cannot write, manage tokens, touch
-streams, or revoke devices (`403 forbidden`).
+SMS inbox and streams (including streams shared with that owner). PATs are
+read-only: they cannot write, manage tokens, manage shares, accept/decline
+invites, or revoke devices (`403 forbidden`). See
+`docs/design/stream-sharing.md`.
 
 ## Create a token
 
@@ -72,6 +74,17 @@ When `q` is set, each request decrypts a bounded scan window. Hitting the scan
 or time budget with fewer than `limit` matches still returns **HTTP 200** with a
 `next_cursor` past the scanned window. Keep following `next_cursor` until it is
 null — do not treat a short page as the end of results.
+
+## List streams (own + shared)
+
+```bash
+curl -sS -H "Authorization: Bearer $TOKEN" "$BASE/v1/streams?limit=50"
+```
+
+Each item includes `shared`. Shared streams also set `owner` and omit
+`rules_json` / `ai_prompt`. Read messages with
+`GET /v1/streams/{id}/messages` (same PAT). Share invite/accept/revoke
+routes reject PATs with `403`.
 
 ## List devices
 
