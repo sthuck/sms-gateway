@@ -362,6 +362,6 @@ More PAT usage: [agent-access.md](./agent-access.md).
 All homelab Kubernetes deployment gaps tracked here (bundled single-host UI,
 GHCR image & OCI chart release workflows, production `TRUST_PROXY` /
 `DEVICE_*` / `INGEST_*` Helm knobs, `NOTES.txt`, graceful shutdown / DB `/readyz`,
-and optional `pre-install,pre-upgrade` migration hook Job) are wired. Remaining
-feature work (MCP server implementation and stream rule/AI worker handlers) is
-tracked separately.
+and optional `pre-install,pre-upgrade` migration hook Job) and the MCP Helm
+workload (`mcp.enabled`) are wired. Remaining feature work (such as historical
+stream backfill / reclassify) is tracked separately.

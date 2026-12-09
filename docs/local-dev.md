@@ -46,11 +46,11 @@ cp .env.example .env   # edit DATABASE_URL if needed
 pnpm dev               # API on 0.0.0.0:8080
 ```
 
-Separate stubs:
+Separate processes:
 
 ```bash
 pnpm worker   # pg-boss consumer (needs migrate:up first)
-pnpm mcp      # MCP server stub
+MCP_PUBLIC_URL=http://127.0.0.1:8081 API_INTERNAL_URL=http://127.0.0.1:8080 pnpm mcp   # Streamable HTTP MCP server (see docs/mcp.md)
 ```
 
 Tests and lint:

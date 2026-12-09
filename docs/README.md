@@ -19,7 +19,7 @@
 | [adr/0001-oidc-authentik.md](./adr/0001-oidc-authentik.md) | ADR: generic OIDC, identity mapping, MFA, sessions |
 | [adr/0004-stream-sharing.md](./adr/0004-stream-sharing.md) | ADR: per-stream read-only sharing (Phase 7 / STH-68) |
 | [design/stream-sharing.md](./design/stream-sharing.md) | Stream sharing design ([Linear](https://linear.app/sthuck/document/stream-sharing-phase-7-design-5cc1313f9cf9)) |
-| [mcp.md](./mcp.md) | Planned MCP tools; `list_streams` / `get_stream_messages` include shared streams |
+| [mcp.md](./mcp.md) | Streamable HTTP MCP server (PAT-only, no DB); `list_streams`, `get_stream_messages`, `search_stream` |
 | [contracts/device-api.yaml](./contracts/device-api.yaml) | STH-5 device API OpenAPI contract (v1 draft 2) |
 | [contracts/user-api.yaml](./contracts/user-api.yaml) | User/web auth + owner device/messages/streams/shares/PATs OpenAPI |
 | [agent-access.md](./agent-access.md) | Owner PATs for agent/script inbox read access |

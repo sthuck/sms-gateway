@@ -51,8 +51,8 @@ REST `consumeRateLimit` limiter: `limit` / `remaining` / `resetSec` /
 
 | Bucket | When | Default | Key |
 | --- | --- | --- | --- |
-| Per-token | After a successful PAT probe (covers every tool call, including `search_stream`) | 120 / 60 s | `mcp:pat:` + `sha256(token)` — raw token never stored/logged |
-| Per-IP | Missing/malformed bearer, or a failed PAT probe | 60 / 60 s | `mcp:ip:` + `request.ip` |
+| Per-token | After a successful PAT probe (covers every authenticated `POST /mcp` request: `initialize`, `tools/list`, and all tool calls including `search_stream`) | 120 / 60 s | `mcp:pat:` + `sha256(token)` — raw token never stored/logged |
+| Per-IP | Missing/malformed bearer, or any failed PAT probe (auth rejection or upstream probe failure) | 60 / 60 s | `mcp:ip:` + `request.ip` |
 
 Helm refuses `mcp.replicaCount > 1` because these counters are per-process.
 See `docs/schema.md` Limits.
@@ -62,13 +62,14 @@ See `docs/schema.md` Limits.
 | Upstream / condition | MCP surface |
 | --- | --- |
 | Missing / malformed / probe-rejected PAT | Transport **401** + `WWW-Authenticate: Bearer` |
+| API 5xx / timeout / network during PAT probe | Transport **502** (5xx/unexpected) or **503** (timeout/network); also counts against the per-IP limiter |
 | Tool call after a mid-flight revoke | Tool error text `Unauthorized` (not a second transport 401) |
 | API 400 (e.g. shared + `q`) | Tool error (safe text; `search_not_supported_for_shared_stream` is explicit) |
 | API 403 | Tool error `Forbidden` |
 | API 404 | Tool error `Not found` |
 | API 429 | Tool error `Rate limited. Retry after N seconds.` (from `Retry-After`) |
-| API 5xx, timeout, network | Tool error `Upstream request failed` |
-| Invalid `stream_id` (not a UUID) | Tool error `Invalid stream_id: must be a UUID` (no upstream call) |
+| API 5xx, timeout, network (during tool call) | Tool error `Upstream request failed` |
+| Invalid `stream_id` (not a UUID) | Rejected by the MCP tool `inputSchema` (Zod UUID validation) before the handler runs; `GatewayApiClient.assertPathUuid` also guards the path (`Invalid stream_id: must be a UUID`). No upstream call is made. |
 
 User input must never produce an HTTP 5xx from MCP.
 
@@ -97,6 +98,11 @@ Production: enable the Helm `mcp` workload (`mcp.enabled=true`), set
 options for `/mcp` are in `docs/deployment-auth.md` (STH-93). Prefer
 `MCP_TRUSTED_PROXIES` (hop count or CIDR list) over `TRUST_PROXY=true` —
 production refuses boolean `true` without an explicit setting.
+
+For browser-based clients that send an `Origin` header, set
+`MCP_ALLOWED_ORIGINS` (comma-separated absolute origin URLs; empty by default).
+Non-browser clients that omit `Origin` are allowed, while requests carrying an
+unlisted `Origin` are rejected with `403 Origin not allowed`.
 
 ### MCP Inspector
 

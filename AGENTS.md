@@ -147,7 +147,7 @@ Read `backend/docs/architecture-layers.md` and `backend/docs/rca/STH-46-infra-er
 ### Postgres, Drizzle Migrations & RLS
 
 - **Schema source of truth:** `backend/src/adapters/db-postgres/schema.ts` and `owned-tables.json` (16 owner-scoped tables).
-- **Roles:** Privileged migrator (`MIGRATE_DATABASE_URL`) owns tables and runs migrations; runtime API/worker/MCP connect as `sms_app` (`DATABASE_URL`, `NOBYPASSRLS`, no DDL rights).
+- **Roles:** Privileged migrator (`MIGRATE_DATABASE_URL`) owns tables and runs migrations; runtime API/worker connect as `sms_app` (`DATABASE_URL`, `NOBYPASSRLS`, no DDL rights). MCP has no DB access.
 - **RLS:** Every owned table has `owner_id`, `ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY`, and `owner_isolation` policy (`owner_id = app.current_owner_id()`). All owner queries must run inside `withOwner(pool, ownerId, fn)` (`src/adapters/db-postgres/with-owner.ts`), which executes transaction-local `set_config('app.owner_id', $1, true)`.
 - **Pre-owner lookups:** Auth before `owner_id` is known (device auth, pairing code, session, OIDC identity, owner PAT) uses narrow `SECURITY DEFINER` functions in schema `app` with pinned `search_path = pg_catalog, public, app, pg_temp` and `EXECUTE` granted only to `sms_app`. Never broaden them to return message bodies or arbitrary rows.
 - **Migration rules:**
@@ -223,4 +223,4 @@ Review workflow: report a PR to the reviewer as soon as it is open, without wait
 As a repository convention, keep the footer below updated with the latest git commit hash this file reflects whenever `AGENTS.md` is edited.
 
 ---
-Last updated at commit: `c1821781a3de3d2e06ea2320b07385a3bd825038` (`c182178` — feat(mcp): Helm, Cloudflare Access docs, MCP hardening (STH-93))
+Last updated at commit: `4c4aa7cdec6204486cba0bd8fffa34f66549aede` (`4c4aa7c` — web: AI opt-out settings page (STH-29) (#37))
