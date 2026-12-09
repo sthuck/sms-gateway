@@ -171,6 +171,20 @@ export class PgStreamRepository implements StreamRepository {
     );
   }
 
+  listAll(ownerId: string): Promise<Stream[]> {
+    return withDbInfra("stream list-all failed", () =>
+      withOwner(this.pool, ownerId, async (client) => {
+        const { rows } = await client.query<StreamRow>(
+          `SELECT id, owner_id, name, mode, rules_json, ai_prompt, version,
+                  backfill_status, created_at, updated_at
+           FROM streams
+           ORDER BY created_at DESC`,
+        );
+        return rows.map(mapRow);
+      }),
+    );
+  }
+
   findById(ownerId: string, streamId: string): Promise<Stream | null> {
     return withDbInfra("stream lookup failed", () =>
       withOwner(this.pool, ownerId, async (client) => {
@@ -335,20 +349,30 @@ export class PgStreamRepository implements StreamRepository {
             `SELECT id FROM streams WHERE id = $1`,
             [input.streamId],
           );
-          return exists.rows[0] ? { membershipSeqs: [] } : null;
+          return exists.rows[0] ? { inserted: [] } : null;
         }
 
-        const seqs = await allocateMembershipSeqs(client, input.streamId, input.items.length);
-        if (seqs === null) return null;
-
-        for (let i = 0; i < input.items.length; i += 1) {
-          const item = input.items[i]!;
-          const seq = seqs[i]!;
-          await client.query(
+        // Allocate one seq at a time so ON CONFLICT skips do not burn a
+        // contiguous block when only some rows conflict. Gaps on conflict
+        // are acceptable (see docs/schema.md membership_seq notes).
+        const inserted: AddStreamMembershipsResult["inserted"] = [];
+        for (const item of input.items) {
+          const seqs = await allocateMembershipSeqs(client, input.streamId, 1);
+          if (seqs === null) return null;
+          const seq = seqs[0]!;
+          const result = await client.query<{
+            message_id: string;
+            membership_seq: string | number | bigint;
+            matched_by: StreamMatchedBy;
+            confidence: number | null;
+            stream_version: number;
+          }>(
             `INSERT INTO stream_membership (
                stream_id, message_id, owner_id, matched_by, confidence,
                stream_version, membership_seq
-             ) VALUES ($1, $2, app.current_owner_id(), $3, $4, $5, $6)`,
+             ) VALUES ($1, $2, app.current_owner_id(), $3, $4, $5, $6)
+             ON CONFLICT (stream_id, message_id) DO NOTHING
+             RETURNING message_id, membership_seq, matched_by, confidence, stream_version`,
             [
               input.streamId,
               item.messageId,
@@ -358,9 +382,19 @@ export class PgStreamRepository implements StreamRepository {
               seq,
             ],
           );
+          const row = result.rows[0];
+          if (row) {
+            inserted.push({
+              messageId: row.message_id,
+              membershipSeq: asNumber(row.membership_seq),
+              matchedBy: row.matched_by,
+              confidence: row.confidence,
+              streamVersion: row.stream_version,
+            });
+          }
         }
 
-        return { membershipSeqs: seqs };
+        return { inserted };
       }),
     );
   }

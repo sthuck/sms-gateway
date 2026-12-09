@@ -224,6 +224,7 @@ describe("outbound port contracts (null = not found; infra throws Infrastructure
         }),
       ).rejects.toBeInstanceOf(InfrastructureError);
       await expect(streams.list(OWNER, 10)).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(streams.listAll(OWNER)).rejects.toBeInstanceOf(InfrastructureError);
       await expect(streams.findById(OWNER, OWNER)).rejects.toBeInstanceOf(InfrastructureError);
       await expect(
         streams.update({ ownerId: OWNER, streamId: OWNER, patch: { name: "B" } }),
@@ -560,6 +561,7 @@ describe("outbound port contracts (null = not found; infra throws Infrastructure
         }),
       ).rejects.toBeInstanceOf(InfrastructureError);
       await expect(broken.list(OWNER, 10)).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(broken.listAll(OWNER)).rejects.toBeInstanceOf(InfrastructureError);
       await expect(broken.findById(OWNER, OWNER)).rejects.toBeInstanceOf(InfrastructureError);
       await expect(
         broken.update({ ownerId: OWNER, streamId: OWNER, patch: { name: "B" } }),

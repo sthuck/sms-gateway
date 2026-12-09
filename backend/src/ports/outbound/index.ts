@@ -32,6 +32,8 @@ export type {
 } from "./message-repository.js";
 export type { IngestRateLimiter } from "./ingest-rate-limiter.js";
 export type {
+  AddStreamMembershipsResult,
+  InsertedStreamMembership,
   InsertStreamInput,
   ListStreamMessagesInput,
   ListStreamMessagesResult,
@@ -40,6 +42,7 @@ export type {
   StreamRepository,
   UpdateStreamPatch,
 } from "./stream-repository.js";
+export type { MembershipCreatedEvent, MembershipNotifier } from "./membership-notifier.js";
 export type {
   InsertStreamShareInput,
   InsertStreamShareResult,

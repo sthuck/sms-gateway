@@ -1,0 +1,272 @@
+import { describe, expect, it } from "vitest";
+import { ClassifyMessage } from "../../src/application/use-cases/classify-message.js";
+import {
+  DefaultRuleEvaluator,
+  NoopAiEvaluator,
+  type StreamRule,
+} from "../../src/domain/stream/index.js";
+import { compileSafeRegex } from "../../src/adapters/re2/index.js";
+import type { MembershipCreatedEvent } from "../../src/ports/outbound/membership-notifier.js";
+import {
+  MemoryBodyCodec,
+  MemoryMessageRepository,
+  MemoryStreamRepository,
+} from "./fakes/memory-ports.js";
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const OTHER = "22222222-2222-4222-8222-222222222222";
+const DEVICE = "33333333-3333-4333-8333-333333333333";
+const MSG = "44444444-4444-4444-8444-444444444444";
+
+class RecordingNotifier {
+  readonly events: MembershipCreatedEvent[] = [];
+  async notifyMembershipCreated(event: MembershipCreatedEvent): Promise<void> {
+    this.events.push(event);
+  }
+}
+
+async function seedMessage(
+  messages: MemoryMessageRepository,
+  opts: { ownerId?: string; sender?: string; body?: string; id?: string } = {},
+) {
+  const ownerId = opts.ownerId ?? OWNER;
+  const body = opts.body ?? "Your OTP is 123456";
+  const codec = new MemoryBodyCodec();
+  const ciphertext = await codec.encode({ ownerId, deviceId: DEVICE, deviceMsgId: "m1" }, body);
+  messages.seed({
+    id: opts.id ?? MSG,
+    ownerId,
+    deviceId: DEVICE,
+    deviceMsgId: "m1",
+    sender: opts.sender ?? "+15551212",
+    bodyCiphertext: ciphertext,
+    receivedAt: new Date("2026-01-01T00:00:00Z"),
+    simSlot: 0,
+    direction: "inbound",
+  });
+}
+
+describe("ClassifyMessage (STH-24)", () => {
+  it("writes memberships for matching streams and notifies once each", async () => {
+    const messages = new MemoryMessageRepository();
+    const streams = new MemoryStreamRepository();
+    const notifier = new RecordingNotifier();
+    await seedMessage(messages);
+
+    const match = await streams.insert({
+      ownerId: OWNER,
+      name: "OTP",
+      mode: "rules",
+      rulesJson: [{ type: "body_keyword", match: "any", keywords: ["otp"] }],
+      aiPrompt: null,
+    });
+    await streams.insert({
+      ownerId: OWNER,
+      name: "Banks",
+      mode: "rules",
+      rulesJson: [{ type: "sender_prefix", value: "Bank" }],
+      aiPrompt: null,
+    });
+    // Bump version on the matching stream.
+    const updated = await streams.update({
+      ownerId: OWNER,
+      streamId: match.id,
+      patch: {
+        rulesJson: [
+          { type: "body_keyword", match: "any", keywords: ["otp"] },
+          { type: "sender_prefix", value: "+1" },
+        ],
+      },
+    });
+    expect(updated?.version).toBe(2);
+
+    const classify = new ClassifyMessage({
+      messages,
+      streams,
+      bodyCodec: new MemoryBodyCodec(),
+      ruleEvaluator: new DefaultRuleEvaluator(compileSafeRegex),
+      aiEvaluator: new NoopAiEvaluator(),
+      notifier,
+    });
+
+    const result = await classify.execute({ ownerId: OWNER, messageId: MSG });
+    expect(result.messageFound).toBe(true);
+    expect(result.matches).toHaveLength(1);
+    expect(result.matches[0]).toMatchObject({
+      streamId: match.id,
+      matchedBy: "rule",
+      streamVersion: 2,
+    });
+    expect(result.notified).toBe(1);
+    expect(notifier.events).toHaveLength(1);
+    expect(notifier.events[0]).toMatchObject({
+      ownerId: OWNER,
+      streamId: match.id,
+      messageId: MSG,
+      matchedBy: "rule",
+      streamVersion: 2,
+      membershipSeq: 1,
+    });
+
+    const members = streams.memberships.get(match.id) ?? [];
+    expect(members).toHaveLength(1);
+    expect(members[0]?.streamVersion).toBe(2);
+  });
+
+  it("is idempotent: second run inserts nothing and does not re-notify", async () => {
+    const messages = new MemoryMessageRepository();
+    const streams = new MemoryStreamRepository();
+    const notifier = new RecordingNotifier();
+    await seedMessage(messages);
+    const s = await streams.insert({
+      ownerId: OWNER,
+      name: "OTP",
+      mode: "rules",
+      rulesJson: [{ type: "body_keyword", match: "any", keywords: ["otp"] }],
+      aiPrompt: null,
+    });
+
+    const classify = new ClassifyMessage({
+      messages,
+      streams,
+      bodyCodec: new MemoryBodyCodec(),
+      ruleEvaluator: new DefaultRuleEvaluator(compileSafeRegex),
+      aiEvaluator: new NoopAiEvaluator(),
+      notifier,
+    });
+
+    await classify.execute({ ownerId: OWNER, messageId: MSG });
+    const second = await classify.execute({ ownerId: OWNER, messageId: MSG });
+    expect(second.matches).toHaveLength(1);
+    expect(second.notified).toBe(0);
+    expect(notifier.events).toHaveLength(1);
+    expect(streams.memberships.get(s.id)).toHaveLength(1);
+  });
+
+  it("skips malformed rules_json without breaking other streams", async () => {
+    const messages = new MemoryMessageRepository();
+    const streams = new MemoryStreamRepository();
+    const notifier = new RecordingNotifier();
+    await seedMessage(messages);
+
+    const good = await streams.insert({
+      ownerId: OWNER,
+      name: "Good",
+      mode: "rules",
+      rulesJson: [{ type: "body_keyword", match: "any", keywords: ["otp"] }],
+      aiPrompt: null,
+    });
+    const bad = await streams.insert({
+      ownerId: OWNER,
+      name: "Bad",
+      mode: "rules",
+      rulesJson: [{ type: "sender_equals", value: "+1" }],
+      aiPrompt: null,
+    });
+    // Corrupt in-memory payload the way a buggy writer might.
+    const corrupted = streams.byId.get(bad.id)!;
+    (corrupted as { rulesJson: unknown }).rulesJson = { not: "an-array" };
+
+    const classify = new ClassifyMessage({
+      messages,
+      streams,
+      bodyCodec: new MemoryBodyCodec(),
+      ruleEvaluator: new DefaultRuleEvaluator(compileSafeRegex),
+      aiEvaluator: new NoopAiEvaluator(),
+      notifier,
+    });
+
+    const result = await classify.execute({ ownerId: OWNER, messageId: MSG });
+    expect(result.skippedStreams).toEqual([{ streamId: bad.id, reason: "malformed_rules_json" }]);
+    expect(result.matches.map((m) => m.streamId)).toEqual([good.id]);
+    expect(result.notified).toBe(1);
+  });
+
+  it("ignores deleted streams and other owners' streams", async () => {
+    const messages = new MemoryMessageRepository();
+    const streams = new MemoryStreamRepository();
+    const notifier = new RecordingNotifier();
+    await seedMessage(messages);
+
+    const live = await streams.insert({
+      ownerId: OWNER,
+      name: "Live",
+      mode: "rules",
+      rulesJson: [{ type: "body_keyword", match: "any", keywords: ["otp"] }],
+      aiPrompt: null,
+    });
+    const doomed = await streams.insert({
+      ownerId: OWNER,
+      name: "Doomed",
+      mode: "rules",
+      rulesJson: [{ type: "body_keyword", match: "any", keywords: ["otp"] }],
+      aiPrompt: null,
+    });
+    await streams.delete(OWNER, doomed.id);
+
+    await streams.insert({
+      ownerId: OTHER,
+      name: "Other",
+      mode: "rules",
+      rulesJson: [{ type: "body_keyword", match: "any", keywords: ["otp"] }],
+      aiPrompt: null,
+    });
+
+    const classify = new ClassifyMessage({
+      messages,
+      streams,
+      bodyCodec: new MemoryBodyCodec(),
+      ruleEvaluator: new DefaultRuleEvaluator(compileSafeRegex),
+      aiEvaluator: new NoopAiEvaluator(),
+      notifier,
+    });
+
+    const result = await classify.execute({ ownerId: OWNER, messageId: MSG });
+    expect(result.matches.map((m) => m.streamId)).toEqual([live.id]);
+    expect(notifier.events).toHaveLength(1);
+  });
+
+  it("skips ai-only streams when AI is a noop (inactive for rules)", async () => {
+    const messages = new MemoryMessageRepository();
+    const streams = new MemoryStreamRepository();
+    await seedMessage(messages);
+    await streams.insert({
+      ownerId: OWNER,
+      name: "AI",
+      mode: "ai",
+      rulesJson: [] as StreamRule[],
+      aiPrompt: "classify banks",
+    });
+
+    const classify = new ClassifyMessage({
+      messages,
+      streams,
+      bodyCodec: new MemoryBodyCodec(),
+      ruleEvaluator: new DefaultRuleEvaluator(compileSafeRegex),
+      aiEvaluator: new NoopAiEvaluator(),
+      notifier: new RecordingNotifier(),
+    });
+
+    const result = await classify.execute({ ownerId: OWNER, messageId: MSG });
+    expect(result.matches).toHaveLength(0);
+    expect(result.notified).toBe(0);
+  });
+
+  it("returns messageFound=false when message is absent", async () => {
+    const classify = new ClassifyMessage({
+      messages: new MemoryMessageRepository(),
+      streams: new MemoryStreamRepository(),
+      bodyCodec: new MemoryBodyCodec(),
+      ruleEvaluator: new DefaultRuleEvaluator(compileSafeRegex),
+      aiEvaluator: new NoopAiEvaluator(),
+      notifier: new RecordingNotifier(),
+    });
+    const result = await classify.execute({ ownerId: OWNER, messageId: MSG });
+    expect(result).toEqual({
+      messageFound: false,
+      matches: [],
+      skippedStreams: [],
+      notified: 0,
+    });
+  });
+});

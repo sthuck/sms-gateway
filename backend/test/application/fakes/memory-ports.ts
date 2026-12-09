@@ -901,6 +901,13 @@ export class MemoryStreamRepository implements StreamRepository {
       .slice(0, limit);
   }
 
+  async listAll(ownerId: string): Promise<Stream[]> {
+    maybeFault(this.fault, "memory stream list-all failed");
+    return [...this.byId.values()]
+      .filter((s) => s.ownerId === ownerId)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  }
+
   async findById(ownerId: string, streamId: string): Promise<Stream | null> {
     maybeFault(this.fault, "memory stream lookup failed");
     const stream = this.byId.get(streamId);
@@ -993,12 +1000,43 @@ export class MemoryStreamRepository implements StreamRepository {
     maybeFault(this.fault, "memory stream membership insert failed");
     const stream = await this.findById(input.ownerId, input.streamId);
     if (!stream) return null;
-    if (input.items.length === 0) return { membershipSeqs: [] };
+    if (input.items.length === 0) return { inserted: [] };
 
-    const counter = this.seqCounters.get(input.streamId) ?? 0;
-    const seqs = input.items.map((_, i) => counter + i + 1);
-    this.seqCounters.set(input.streamId, counter + input.items.length);
-    return { membershipSeqs: seqs };
+    const list = this.memberships.get(input.streamId) ?? [];
+    const inserted: AddStreamMembershipsResult["inserted"] = [];
+    for (const item of input.items) {
+      if (list.some((r) => r.id === item.messageId)) {
+        // Mirrors ON CONFLICT (stream_id, message_id) DO NOTHING.
+        continue;
+      }
+      const counter = this.seqCounters.get(input.streamId) ?? 0;
+      const membershipSeq = counter + 1;
+      this.seqCounters.set(input.streamId, membershipSeq);
+      list.push({
+        id: item.messageId,
+        sender: "",
+        bodyCiphertext: new Uint8Array(),
+        receivedAt: new Date(0),
+        receivedAtUs: 0,
+        deviceId: "00000000-0000-4000-8000-000000000000",
+        deviceMsgId: "mem",
+        simSlot: null,
+        direction: "inbound",
+        matchedBy: item.matchedBy,
+        confidence: item.confidence,
+        streamVersion: item.streamVersion,
+        membershipSeq,
+      });
+      inserted.push({
+        messageId: item.messageId,
+        membershipSeq,
+        matchedBy: item.matchedBy,
+        confidence: item.confidence,
+        streamVersion: item.streamVersion,
+      });
+    }
+    this.memberships.set(input.streamId, list);
+    return { inserted };
   }
 
   async removeMembership(input: {

@@ -1,12 +1,13 @@
 import { loadConfig } from "./config.js";
 import { createPool } from "./adapters/db-postgres/pool.js";
 import { createLogger } from "./logger.js";
+import { buildWorkerStack } from "./composition/build-worker.js";
 import {
   deadLetterQueueName,
   ensureQueues,
-  handleMessageCreated,
   handleStreamReclassify,
   loadQueueConfig,
+  PgBossQueuePublisher,
   QueueMetrics,
   registerDeadLetterObserver,
   registerOwnerHandler,
@@ -42,7 +43,14 @@ async function main(): Promise<void> {
 
   await ensureQueues(boss, { queueConfig });
 
-  await registerOwnerHandler(boss, "message.created", handleMessageCreated, {
+  const queuePublisher = new PgBossQueuePublisher(boss);
+  const worker = buildWorkerStack({
+    pool,
+    queuePublisher,
+    encryption: config.encryption,
+  });
+
+  await registerOwnerHandler(boss, "message.created", worker.handleMessageCreated, {
     pool,
     log,
     metrics,

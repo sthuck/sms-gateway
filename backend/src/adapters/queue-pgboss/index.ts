@@ -32,5 +32,9 @@ export {
 } from "./register.js";
 export { QueueMetrics, JOB_COMPLETED, JOB_FAILED, JOB_DEAD_LETTERED } from "./metrics.js";
 export { startMetricsServer, type MetricsServer } from "./metrics-server.js";
-export { handleMessageCreated, handleStreamReclassify } from "./handlers/index.js";
+export {
+  createMessageCreatedHandler,
+  handleStreamReclassify,
+  type MessageCreatedHandlerDeps,
+} from "./handlers/index.js";
 export { PgBossQueuePublisher } from "./pg-queue-publisher.js";
