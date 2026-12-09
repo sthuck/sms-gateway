@@ -59,6 +59,6 @@ describe("StreamsListPage", () => {
       "/streams/new",
     );
     await user.click(screen.getByRole("link", { name: "New stream" }));
-    expect(screen.queryByText("No streams yet.")).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "New stream" })).toBeInTheDocument();
   });
 });
