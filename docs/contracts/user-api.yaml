@@ -1904,6 +1904,27 @@ components:
             - service_unavailable
         retryable:
           type: boolean
+        errors:
+          type: array
+          description: |
+            Field-pathed validation errors. Present (and non-empty) only on some
+            `400 invalid_request` responses, such as stream create/update/preview
+            (for example `rules_json[0].rules[1].pattern`). Omitted otherwise.
+          items:
+            $ref: "#/components/schemas/ProblemFieldError"
+
+    ProblemFieldError:
+      type: object
+      additionalProperties: false
+      required: [path, message]
+      properties:
+        path:
+          type: string
+          description: |
+            Path of the offending field in the request body, e.g. `name`,
+            `mode`, `rules_json[0].pattern`, `rules_json[1].rules[0].keywords[2]`.
+        message:
+          type: string
 
   responses:
     Unauthorized:
@@ -1937,11 +1958,26 @@ components:
                 code: mfa_required
                 retryable: false
     InvalidRequest:
-      description: Bad OAuth callback (state/nonce/code)
+      description: |
+        Invalid request: a bad OAuth callback (state/nonce/code), or a rejected
+        body/query. Stream definitions are validated field by field and report
+        every problem in `errors`.
       content:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+          examples:
+            invalidStreamRegex:
+              value:
+                type: https://sms-gateway.example/problems/invalid_request
+                title: Invalid request
+                status: 400
+                detail: "rules_json[0].pattern: invalid regular expression"
+                code: invalid_request
+                retryable: false
+                errors:
+                  - path: rules_json[0].pattern
+                    message: invalid regular expression
     NotFound:
       description: |
         Resource not found for this principal. Stream and share routes use a
