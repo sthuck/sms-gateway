@@ -6,11 +6,9 @@ import {
 } from "../streams/components/IncomingSharesLists";
 import { acceptedShares, expiredInvites, pendingInvites } from "../streams/incoming";
 import type { SharedWithMeData } from "../streams/incoming-loaders";
-import { useNow } from "../streams/use-now";
 
 export function SharedWithMePage() {
   const { incoming } = useLoaderData() as SharedWithMeData;
-  const now = useNow();
 
   if (!incoming.ok) {
     return (
@@ -23,7 +21,7 @@ export function SharedWithMePage() {
     );
   }
 
-  const invites = pendingInvites(incoming.data, now);
+  const invites = pendingInvites(incoming.data);
   const accepted = acceptedShares(incoming.data);
   return (
     <main className="page">
@@ -37,7 +35,7 @@ export function SharedWithMePage() {
       </p>
       <PendingInvitesList invites={invites} />
       <AcceptedSharesList shares={accepted} />
-      <ExpiredInvitesList invites={expiredInvites(incoming.data, now)} />
+      <ExpiredInvitesList invites={expiredInvites(incoming.data)} />
     </main>
   );
 }

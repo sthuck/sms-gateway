@@ -118,9 +118,10 @@ With it on (owner-only, session-only; 403 and other problem+json errors show inl
   sent (send the person the app URL). There is no history choice and no masking toggle. The
   dialog shows the same success text for every invite and never mentions accounts, because
   `POST /v1/streams/{id}/shares` is uniform by contract.
-- **Share list** — email, status (pending/active/declined/revoked, plus `expired` derived from
-  `expires_at` on pending invites) and last viewed, with Revoke (confirm) for pending and
-  active shares.
+- **Share list** — email, status (pending/active/declined/revoked/expired, exactly as the server
+  returns it; `expired` is computed by the server on read, so the UI never derives it from
+  `expires_at`) and last viewed, with Cancel invite / Revoke (confirm) for pending and active
+  shares.
 - **Rule editor** — a banner "Changing rules changes what N people see" when the stream has
   active shares.
 
@@ -133,8 +134,9 @@ registers the share routes when enabled. Tests mock the client; there are no run
 With the flag on, grantees get:
 
 - A **Shared with me** nav item (`/shared`) with a badge for pending invites that can still be
-  accepted (pending and not past `expires_at`). The count comes from the app layout loader and
-  refreshes after every accept, decline or leave.
+  accepted (`status: pending`; past-expiry invites arrive as `expired`). The count comes from the
+  app layout loader and refreshes after every accept, decline or leave; a page left open does not
+  flip an invite to expired until the next refetch.
 - **`/shared`**: pending invites (Accept / Decline), accepted shares (Open, Leave with confirm) and
   expired invites for context. Actions are route actions on fetchers, so the list and badge
   update without a reload; a 404 (expired or withdrawn) shows a friendly inline message.

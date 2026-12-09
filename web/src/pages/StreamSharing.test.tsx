@@ -7,6 +7,7 @@ import { renderStreams } from "../test/render-streams";
 import {
   makeMessagePage,
   makePreview,
+  makeCreatedShare,
   makeShare,
   makeSharedStream,
   makeStream,
@@ -75,7 +76,7 @@ describe("stream sharing (flag on)", () => {
       makeShare({
         id: "s3",
         invitee_email: "late@example.com",
-        status: "pending",
+        status: "expired",
         expires_at: "2020-01-01T00:00:00.000Z",
         last_read_at: null,
       }),
@@ -163,17 +164,18 @@ describe("stream sharing (flag on)", () => {
   });
 
   it("invites by email, shows the same success UI and refreshes the list", async () => {
-    const created = makeShare({
-      id: "new-share",
-      invitee_email: "kid@example.com",
-      status: "pending",
-      accepted_at: null,
-      last_read_at: null,
-    });
     api.post.mockImplementation(async (path: string) => {
       if (path === sharesPath) {
-        shares = [created];
-        return created;
+        shares = [
+          makeShare({
+            id: "new-share",
+            invitee_email: "kid@example.com",
+            status: "pending",
+            accepted_at: null,
+            last_read_at: null,
+          }),
+        ];
+        return makeCreatedShare({ invitee_email: "kid@example.com" });
       }
       return makePreview();
     });
@@ -198,8 +200,7 @@ describe("stream sharing (flag on)", () => {
   });
 
   it("never reveals whether the invitee has an account: identical success UI either way", async () => {
-    const pending = (email: string) =>
-      makeShare({ invitee_email: email, status: "pending", accepted_at: null, last_read_at: null });
+    const pending = (email: string) => makeCreatedShare({ invitee_email: email });
     api.post.mockImplementation(async (path: string, body: { email: string }) =>
       path === sharesPath ? pending(body.email) : makePreview(),
     );
@@ -401,9 +402,7 @@ describe("stream sharing (flag on)", () => {
 
   it("revalidation after an invite does not lose the open dialog's success message", async () => {
     api.post.mockImplementation(async (path: string, body: { email: string }) =>
-      path === sharesPath
-        ? makeShare({ invitee_email: body.email, status: "pending" })
-        : makePreview(),
+      path === sharesPath ? makeCreatedShare({ invitee_email: body.email }) : makePreview(),
     );
     const user = userEvent.setup();
     renderStreams(api as MockApi, `/streams/${stream.id}`, ON);
@@ -436,7 +435,7 @@ describe("stream sharing review follow-ups (flag on)", () => {
     api.post.mockImplementation(
       (path: string) =>
         new Promise((resolve) => {
-          finish = () => resolve(makeShare({ status: "pending" }));
+          finish = () => resolve(makeCreatedShare());
           if (path !== sharesPath) resolve(makePreview());
         }),
     );
@@ -465,7 +464,7 @@ describe("stream sharing review follow-ups (flag on)", () => {
 
   it("moves focus to the Done button on the success view instead of dropping it to the page", async () => {
     api.post.mockImplementation(async (path: string) =>
-      path === sharesPath ? makeShare({ status: "pending" }) : makePreview(),
+      path === sharesPath ? makeCreatedShare() : makePreview(),
     );
     const user = userEvent.setup();
     renderStreams(api as MockApi, `/streams/${stream.id}`, ON);
@@ -478,35 +477,40 @@ describe("stream sharing review follow-ups (flag on)", () => {
     expect(done).toHaveFocus();
   });
 
-  it("switches an invite from Pending to Expired while the page stays open", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+  it("uses the server's expired status and does not derive expiry from expires_at", async () => {
     shares = [
       makeShare({
-        id: "soon",
-        invitee_email: "late@example.com",
+        id: "server-expired",
+        invitee_email: "expired@example.com",
+        status: "expired",
+        expires_at: "2020-01-01T00:00:00.000Z",
+        last_read_at: null,
+      }),
+      makeShare({
+        id: "stale-looking",
+        invitee_email: "pending@example.com",
         status: "pending",
-        expires_at: new Date(Date.now() + 10_000).toISOString(),
+        expires_at: "2020-01-01T00:00:00.000Z",
         last_read_at: null,
       }),
     ];
     renderStreams(api as MockApi, `/streams/${stream.id}`, ON);
 
-    const row = (await screen.findByText("late@example.com")).closest("tr") as HTMLElement;
-    expect(within(row).getByText("Pending")).toBeInTheDocument();
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(31_000);
-    });
-
-    expect(within(row).getByText("Expired")).toBeInTheDocument();
-    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+    const expiredRow = (await screen.findByText("expired@example.com")).closest(
+      "tr",
+    ) as HTMLElement;
+    expect(within(expiredRow).getByText("Expired")).toBeInTheDocument();
+    expect(within(expiredRow).queryByRole("button")).not.toBeInTheDocument();
+    const pendingRow = screen.getByText("pending@example.com").closest("tr") as HTMLElement;
+    expect(within(pendingRow).getByText("Pending")).toBeInTheDocument();
+    expect(
+      within(pendingRow).getByRole("button", { name: "Cancel invite for pending@example.com" }),
+    ).toBeInTheDocument();
   });
 
   it("lowercases and trims the email before inviting", async () => {
     api.post.mockImplementation(async (path: string, body: { email: string }) =>
-      path === sharesPath
-        ? makeShare({ invitee_email: body.email, status: "pending" })
-        : makePreview(),
+      path === sharesPath ? makeCreatedShare({ invitee_email: body.email }) : makePreview(),
     );
     const user = userEvent.setup();
     renderStreams(api as MockApi, `/streams/${stream.id}`, ON);

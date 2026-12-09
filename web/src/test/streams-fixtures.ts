@@ -1,6 +1,7 @@
 import type { ApiClient } from "../api/client";
 import type {
   PreviewStreamResponse,
+  CreatedStreamShare,
   IncomingShare,
   SharedStream,
   Stream,
@@ -121,5 +122,20 @@ export function makeSharedMessagePage(ids: string[], nextCursor: string | null):
     next_cursor: nextCursor,
     limit: 50,
     order: "received_at",
+  };
+}
+
+/** The uniform `POST /v1/streams/{id}/shares` 201 body: no `id`, always pending. */
+export function makeCreatedShare(overrides: Partial<CreatedStreamShare> = {}): CreatedStreamShare {
+  return {
+    stream_id: "11111111-1111-4111-8111-111111111111",
+    invitee_email: "kid@example.com",
+    status: "pending",
+    invited_at: "2026-12-09T07:00:00.000Z",
+    expires_at: "2099-12-23T07:00:00.000Z",
+    accepted_at: null,
+    ended_at: null,
+    last_read_at: null,
+    ...overrides,
   };
 }

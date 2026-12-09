@@ -1,20 +1,13 @@
 import type { IncomingShare, StreamOwnerRef } from "../api/types";
 
-/** An invite the caller can still accept or decline (pending and not past its expiry). */
-export function isActionableInvite(share: IncomingShare, now: number): boolean {
-  return share.status === "pending" && Date.parse(share.expires_at) > now;
+/** Invites the caller can still accept or decline. Expiry is decided by the server. */
+export function pendingInvites(shares: readonly IncomingShare[]): IncomingShare[] {
+  return shares.filter((share) => share.status === "pending");
 }
 
-export function isExpiredInvite(share: IncomingShare, now: number): boolean {
-  return share.status === "pending" && Date.parse(share.expires_at) <= now;
-}
-
-export function pendingInvites(shares: readonly IncomingShare[], now: number): IncomingShare[] {
-  return shares.filter((share) => share.status === "pending" && !isExpiredInvite(share, now));
-}
-
-export function expiredInvites(shares: readonly IncomingShare[], now: number): IncomingShare[] {
-  return shares.filter((share) => isExpiredInvite(share, now));
+/** Past-expiry invites, which the server returns with status `expired`. */
+export function expiredInvites(shares: readonly IncomingShare[]): IncomingShare[] {
+  return shares.filter((share) => share.status === "expired");
 }
 
 export function acceptedShares(shares: readonly IncomingShare[]): IncomingShare[] {
@@ -22,8 +15,8 @@ export function acceptedShares(shares: readonly IncomingShare[]): IncomingShare[
 }
 
 /** The badge count: exactly the invites that can still be accepted. */
-export function pendingInviteCount(shares: readonly IncomingShare[], now: number): number {
-  return pendingInvites(shares, now).length;
+export function pendingInviteCount(shares: readonly IncomingShare[]): number {
+  return pendingInvites(shares).length;
 }
 
 /** Prefer the display name, then the email. */
