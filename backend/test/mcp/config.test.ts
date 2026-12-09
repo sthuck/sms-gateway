@@ -180,9 +180,48 @@ describe("resolveMcpTrustProxy", () => {
     ).toBe(true);
   });
 
-  it("isCatchAllCidr detects 0.0.0.0/0 and ::/0", () => {
-    expect(isCatchAllCidr("0.0.0.0/0")).toBe(true);
-    expect(isCatchAllCidr("::/0")).toBe(true);
-    expect(isCatchAllCidr("10.0.0.0/8")).toBe(false);
+  it.each([
+    ["0.0.0.0/0", true],
+    ["::/0", true],
+    ["::0/0", true],
+    ["0:0:0:0:0:0:0:0/0", true],
+    ["10.0.0.0/0", true],
+    ["0.0.0.0", true],
+    ["::", true],
+    ["10.0.0.0/8", false],
+    ["173.245.48.0/20", false],
+    ["2400:cb00::/32", false],
+    ["127.0.0.1", false],
+    ["::1", false],
+  ] as const)("isCatchAllCidr(%j) → %s", (entry, expected) => {
+    expect(isCatchAllCidr(entry)).toBe(expected);
+  });
+
+  it("isCatchAllCidr throws a clear error for invalid entries", () => {
+    expect(() => isCatchAllCidr("not-a-cidr")).toThrow(/invalid IP\/CIDR/i);
+    expect(() => isCatchAllCidr("10.0.0.0/33")).toThrow(/invalid IP\/CIDR/i);
+    expect(() => isCatchAllCidr("")).toThrow(/empty/i);
+  });
+
+  it("production refuse catch-all forms beyond exact 0.0.0.0/0 and ::/0", () => {
+    for (const entry of ["::0/0", "0:0:0:0:0:0:0:0/0", "10.0.0.0/0", "0.0.0.0", "::"]) {
+      expect(() =>
+        resolveMcpTrustProxy({
+          nodeEnv: "production",
+          trustProxyRaw: entry,
+          trustedProxiesRaw: "",
+        }),
+      ).toThrow(/catch-all|not a valid IP\/CIDR/i);
+    }
+  });
+
+  it("production accepts Cloudflare-style ranges and private nets", () => {
+    expect(
+      resolveMcpTrustProxy({
+        nodeEnv: "production",
+        trustProxyRaw: "173.245.48.0/20,2400:cb00::/32,10.0.0.0/8",
+        trustedProxiesRaw: "",
+      }),
+    ).toEqual(["173.245.48.0/20", "2400:cb00::/32", "10.0.0.0/8"]);
   });
 });

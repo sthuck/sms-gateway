@@ -199,7 +199,8 @@ export function wrapUntrustedStreamList(response: StreamListResponse): Record<st
     ...response,
     untrusted_content_notice: UNTRUSTED_FIELD_NOTICE,
     streams: streams.map((stream) => {
-      const shared = stream.shared === true;
+      // Fail closed: missing `shared` is treated as shared/untrusted.
+      const shared = stream.shared !== false;
       if (!shared) {
         return stream;
       }
