@@ -397,7 +397,7 @@ Every clamp and cap the backend enforces. Keep this table, the OpenAPI contract 
 
 | Limit                                   | Default / max                                                                                     | Enforced in                                                                                                                             |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/streams` `limit`               | 50 / 100. Applies to **own** streams only; streams shared with the caller are appended unbounded. | `backend/src/application/use-cases/list-streams.ts` (400 outside 1..100)                                                                |
+| `GET /v1/streams` `limit`               | 50 / 200. Applies to **own** streams only; streams shared with the caller are appended unbounded. | `backend/src/application/use-cases/list-streams.ts` (400 outside 1..200)                                                                |
 | `GET /v1/streams/{id}/messages` `limit` | 50 / 200                                                                                          | `backend/src/application/use-cases/list-stream-messages.ts` (400 outside 1..200; requests `limit + 1` rows for the `next_cursor` probe) |
 | Shared stream page SQL clamp            | 1..201 rows (200 + 1 probe)                                                                       | `app.shared_stream_page` in `backend/drizzle/0011_shared_stream_page_limit.sql` (0006 clamped to 101)                                   |
 | `GET /v1/messages` `limit`              | 50 / 200                                                                                          | `backend/src/application/use-cases/list-messages.ts`                                                                                    |
@@ -447,7 +447,17 @@ The per-stream and pending-per-owner caps are a `COUNT` followed by an `INSERT` 
 | PAT name / expiry                              | 120 chars / 1..366 days                            | `backend/src/domain/auth/access-token.ts`                                                |
 | Device name                                    | 120 chars                                          | `backend/src/application/use-cases/rename-device.ts`                                     |
 
-Stream list note: the contract describes `limit` 1..100 for `GET /v1/streams`, but the code applies it to the caller's own streams only, so a response can hold more than `limit` items when streams are shared with the caller.
+Stream list note: the contract describes `limit` 1..200 for `GET /v1/streams`, but the code applies it to the caller's own streams only, so a response can hold more than `limit` items when streams are shared with the caller.
+
+### MCP (process limits)
+
+| Limit | Value | Enforced in |
+| --- | --- | --- |
+| Per-token MCP requests (env) | 120 / 60 s | `MCP_RATE_LIMIT_PER_TOKEN`, `MCP_RATE_LIMIT_WINDOW_SEC` in `backend/src/adapters/mcp/config.ts`; in-memory fixed-window twin of REST `consumeRateLimit` in `adapters/mcp/rate-limit.ts` (bucket `mcp:pat:` + sha256(token); covers every `POST /mcp` including `search_stream`) |
+| MCP request body | 1 048 576 bytes (1 MiB) | `MCP_BODY_LIMIT_BYTES` |
+| MCP upstream / request timeouts | 5 s / 30 s | `MCP_UPSTREAM_TIMEOUT_MS`, `MCP_REQUEST_TIMEOUT_MS` |
+
+MCP has **no** `DATABASE_URL` and does not write `app.rate_limit_buckets`; the in-memory limiter matches the REST decision shape (`allowed` / `limit` / `remaining` / `resetSec` / `retryAfterSec`) for the chart's default single replica.
 
 ## Indexes (selected)
 

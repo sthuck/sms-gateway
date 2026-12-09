@@ -76,7 +76,6 @@ export type StreamListItem = {
 
 export type StreamListResponse = {
   streams: StreamListItem[];
-  next_cursor?: string | null;
 };
 
 export type StreamMessagesResponse = {
@@ -139,14 +138,13 @@ export class GatewayApiClient {
     }
   }
 
-  /** GET /v1/streams — `list_streams`. */
+  /** GET /v1/streams — `list_streams` (limit only; no cursor on the REST list). */
   async listStreams(
     init: GatewayRequestInit,
-    query?: { limit?: number; cursor?: string },
+    query?: { limit?: number },
   ): Promise<StreamListResponse> {
     const params = new URLSearchParams();
     if (query?.limit !== undefined) params.set("limit", String(query.limit));
-    if (query?.cursor) params.set("cursor", query.cursor);
     const qs = params.toString();
     const path = qs ? `/v1/streams?${qs}` : "/v1/streams";
     return this.requestJson<StreamListResponse>("GET", path, init);

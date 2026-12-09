@@ -28,6 +28,16 @@ spec:
     - host: {{ .host | quote }}
       http:
         paths:
+          {{- if $.Values.mcp.enabled }}
+          # /mcp before / so path-prefix controllers prefer the MCP Service.
+          - path: /mcp
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "sms-gateway.fullname" $ }}-mcp
+                port:
+                  number: {{ $.Values.mcp.service.port }}
+          {{- end }}
           {{- range .paths }}
           - path: {{ .path }}
             pathType: {{ .pathType }}

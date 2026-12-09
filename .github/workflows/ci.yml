@@ -132,6 +132,13 @@ jobs:
         run: helm lint deploy/helm/sms-gateway
       - name: helm template
         run: helm template sms-gateway deploy/helm/sms-gateway >/dev/null
+      - name: helm template (mcp.enabled)
+        run: >
+          helm template sms-gateway deploy/helm/sms-gateway
+          --set mcp.enabled=true
+          --set mcp.publicUrl=https://sms.example.com
+          --set ingress.enabled=true
+          >/dev/null
 
   openapi:
     name: OpenAPI

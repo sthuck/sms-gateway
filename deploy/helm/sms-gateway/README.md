@@ -3,8 +3,9 @@
 Deploys SMS Gateway from OCI (`oci://ghcr.io/sthuck/charts/sms-gateway`) or
 local chart source. By default the API and worker Deployments are enabled (the
 API Deployment serves both `/v1/*` and the bundled Web UI SPA on port 8080
-behind the single `/` Ingress). The stub MCP Deployment defaults to disabled
-(`mcp.enabled: false`).
+behind the single `/` Ingress). The MCP Deployment (Streamable HTTP, PAT-only,
+no `DATABASE_URL`) defaults to disabled (`mcp.enabled: false`); when enabled,
+Ingress also routes `/mcp` to the MCP Service.
 
 | Component | Command | Default enabled | Service |
 | --- | --- | --- | --- |
@@ -43,6 +44,10 @@ Validate locally:
 ```bash
 helm lint deploy/helm/sms-gateway
 helm template sms-gateway deploy/helm/sms-gateway >/dev/null
+helm template sms-gateway deploy/helm/sms-gateway \
+  --set mcp.enabled=true \
+  --set mcp.publicUrl=https://sms.example.com \
+  --set ingress.enabled=true >/dev/null
 ```
 
 ## Configuration
@@ -65,7 +70,7 @@ See `values.yaml`. Notable knobs:
 - `migrations.enabled` — default **false**; set **true** to run `node scripts/migrate.mjs up` as a `pre-install,pre-upgrade` Helm hook Job before API/worker pods start
 - `ingress.enabled` — optional Ingress for the API + Web UI Service
 - `extraEnv`, `extraEnvFrom`, `extraVolumes`, `extraVolumeMounts` — added verbatim to every workload container (api, worker, mcp, migrate Job); e.g. mount a private CA and set `NODE_EXTRA_CA_CERTS` (see `values.yaml`)
-- `api` / `worker` / `mcp` — replicas, resources, commands, `terminationGracePeriodSeconds` (`30s` on `api`, `45s` on `worker`), `worker.probes` (`/healthz` & `/readyz` on `QUEUE_METRICS_PORT` when `> 0`), and `worker.metricsService.enabled` (ClusterIP Service for Prometheus scraping; `mcp.enabled` defaults to **false** until MCP transport is implemented)
+- `api` / `worker` / `mcp` — replicas, resources, commands, probes (`/healthz` & `/readyz`), `terminationGracePeriodSeconds` (`30s` on `api`, `45s` on `worker`), `worker.metricsService.enabled`, and MCP-only knobs (`mcp.publicUrl`, `mcp.apiInternalUrl`, `mcp.allowedOrigins`, `mcp.trustProxy` / `mcp.trustedProxies`, `mcp.rateLimitPerToken` / `mcp.rateLimitWindowSec`, `mcp.networkPolicy.enabled` default **false**)
 
 Example hostnames (`sms.example.com` / `auth.example.com`) are documented as
 commented examples in `values.yaml` and `docs/deployment-auth.md`. Authentik
