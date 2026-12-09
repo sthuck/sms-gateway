@@ -1391,7 +1391,7 @@ export class MemoryShareRepository implements ShareRepository {
         });
       }
     }
-    const limit = Math.min(Math.max(input.limit || 1, 1), 101);
+    const limit = Math.min(Math.max(input.limit || 1, 1), 201);
     const page = rows.slice(0, limit);
     share.lastReadAt = new Date();
     this.auditReads.push({

@@ -873,7 +873,7 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
        )`,
       [granteeId, streamId],
     );
-    expect(clamped.length).toBeLessThanOrEqual(101);
+    expect(clamped.length).toBeLessThanOrEqual(201);
     expect(clamped).toHaveLength(2);
 
     await expect(

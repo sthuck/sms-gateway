@@ -404,6 +404,15 @@ Source: [PR #19 review](https://github.com/sthuck/sms-gateway/pull/19#pullreques
 | ---------- | ------- | -------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | 2026-12-09 | Backend | `build-auth.ts` CompleteLogin `logWarn` (~174-176) | medium   | Claim failures are logged with `console.warn`, which bypasses the pino redaction pipeline used by the Fastify logger. | Inject the app/pino logger (or a port) so claim warnings go through redaction. |
 
+## 2026-12-09 — PR #21 (STH-73 / STH-103) deferred
+
+Source: [PR #21 review](https://github.com/sthuck/sms-gateway/pull/21#pullrequestreview-6259131536) / [STH-103](https://linear.app/sthuck/issue/STH-103). HIGH (shared page truncate at 101) fixed by raising `shared_stream_page` clamp to 201; rows below stay open.
+
+| Date       | Area    | Location                                                         | Severity | Description                                                                                                                                                         | Suggestion                                                                                          |
+| ---------- | ------- | ---------------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 2026-12-09 | Backend | `list-streams.ts` merge (~68-73)                                 | medium   | Own streams are limited, then all active shared streams are appended with no cap, so the response can exceed the requested `limit`.                                 | Apply `limit` to the merged list, or document per-group limits and add a cursor when shared grows. |
+| 2026-12-09 | Backend | `share.read` audit `message_count` vs hasMore probe              | medium   | `shared_stream_page` audits `v_count` including the `limit+1` probe row, so `message_count` is one too high whenever the client receives a non-null `next_cursor`. | Audit the delivered page size (`min(v_count, requested_limit)`), or pass the client limit into SQL. |
+
 ## 2026-12-09 — PR #18 (STH-70 owner share API) deferred
 
 Source: [PR #18 review](https://github.com/sthuck/sms-gateway/pull/18#pullrequestreview-6257850738) / [STH-85](https://linear.app/sthuck/issue/STH-85). HIGH enumeration via GET/caps fixed in this PR; rows below stay open.

@@ -350,7 +350,7 @@ See `docs/design/stream-sharing.md` and `docs/adr/0004-stream-sharing.md`.
 | `app.share_respond(viewer, share_id, accept)` | Accept or decline a pending, non-expired invite claimed by the viewer. Accept refuses cleanly when another live share already exists for `(stream_id, grantee)`. |
 | `app.share_leave(viewer, share_id)` | Grantee leaves an `active` share. |
 | `app.claim_pending_shares(viewer, account_email)` | At login, bind pending invites whose `invitee_email` matches `lower(account_email)`. Skips invites that would collide with an existing live share for the viewer. No `email_verified` check in v1. |
-| `app.shared_stream_page(viewer, stream_id, limit, order, cursor_t, cursor_id, after_seq, ip)` | Sole cross-tenant message read. Requires an `active` share pinned to the stream owner; clamps `limit` to 1..101; `RAISE`s on unknown `order`. Returns ciphertext + decrypt context (`owner_id`, `device_id`, `device_msg_id`) plus `membership_seq`. Writes `share.read` audit and bumps `last_read_at` in the same transaction. |
+| `app.shared_stream_page(viewer, stream_id, limit, order, cursor_t, cursor_id, after_seq, ip)` | Sole cross-tenant message read. Requires an `active` share pinned to the stream owner; clamps `limit` to 1..201 (contract max 200 + hasMore probe); `RAISE`s on unknown `order`. Returns ciphertext + decrypt context (`owner_id`, `device_id`, `device_msg_id`) plus `membership_seq`. Writes `share.read` audit and bumps `last_read_at` in the same transaction. |
 
 ## Membership sequence allocation (STH-80)
 
