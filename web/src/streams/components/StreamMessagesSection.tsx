@@ -1,15 +1,26 @@
 import { useRevalidator } from "react-router-dom";
 import type { StreamMessageList } from "../../api/types";
+import { useEndOfListRef } from "../use-end-of-list";
 import { useStreamMessages } from "../use-stream-messages";
+import { StreamMessageRow } from "./StreamMessageRow";
+import { StreamUnavailable } from "./StreamUnavailable";
 
-type Props = { streamId: string; firstPage: StreamMessageList };
+type Props = {
+  streamId: string;
+  firstPage: StreamMessageList;
+  /** Read-only shared view: loads on scroll and shows "no longer shared" on a 404. */
+  shared?: boolean;
+};
 
-export function StreamMessagesSection({ streamId, firstPage }: Props) {
-  const { messages, hasMore, loadingMore, loadError, loadMore } = useStreamMessages(
+export function StreamMessagesSection({ streamId, firstPage, shared = false }: Props) {
+  const { messages, hasMore, loadingMore, loadFailure, loadMore } = useStreamMessages(
     streamId,
     firstPage,
   );
   const revalidator = useRevalidator();
+  const endOfList = useEndOfListRef(loadMore);
+
+  if (shared && loadFailure?.status === 404) return <StreamUnavailable />;
 
   return (
     <section aria-label="Member messages">
@@ -28,24 +39,17 @@ export function StreamMessagesSection({ streamId, firstPage }: Props) {
       {messages.length > 0 ? (
         <ul className="message-list">
           {messages.map((message) => (
-            <li key={message.id} className="message-row">
-              <div className="message-meta">
-                <strong>{message.sender}</strong>
-                <span>{new Date(message.received_at).toLocaleString()}</span>
-                <span className="hint">matched by {message.matched_by}</span>
-              </div>
-              <p className="plain-body">{message.body}</p>
-            </li>
+            <StreamMessageRow key={message.id} message={message} showMatch={!shared} />
           ))}
         </ul>
       ) : null}
-      {loadError ? (
+      {loadFailure ? (
         <p className="banner banner-error" role="alert">
-          {loadError}
+          {loadFailure.message}
         </p>
       ) : null}
       {hasMore ? (
-        <p>
+        <p ref={shared ? endOfList : undefined}>
           <button type="button" className="btn" disabled={loadingMore} onClick={loadMore}>
             {loadingMore ? "Loading…" : "Load more"}
           </button>

@@ -1,6 +1,8 @@
 import type { ApiClient } from "../api/client";
 import type {
   PreviewStreamResponse,
+  IncomingShare,
+  SharedStream,
   Stream,
   StreamMessage,
   StreamMessageList,
@@ -34,6 +36,7 @@ export function makeStreamMessage(
     device_id: "22222222-2222-4222-8222-222222222222",
     sim_slot: 0,
     direction: "inbound",
+    membership_seq: 1,
     matched_by: "rule",
     confidence: null,
     stream_version: 1,
@@ -42,7 +45,12 @@ export function makeStreamMessage(
 }
 
 export function makeMessagePage(ids: string[], nextCursor: string | null): StreamMessageList {
-  return { messages: ids.map((id) => makeStreamMessage(id)), next_cursor: nextCursor, limit: 50 };
+  return {
+    messages: ids.map((id, index) => makeStreamMessage(id, { membership_seq: index + 1 })),
+    next_cursor: nextCursor,
+    limit: 50,
+    order: "received_at",
+  };
 }
 
 export function makePreview(overrides: Partial<PreviewStreamResponse> = {}): PreviewStreamResponse {
@@ -71,5 +79,47 @@ export function makeShare(overrides: Partial<StreamShare> = {}): StreamShare {
     ended_at: null,
     last_read_at: "2026-12-08T18:22:00.000Z",
     ...overrides,
+  };
+}
+
+export function makeSharedStream(overrides: Partial<SharedStream> = {}): SharedStream {
+  return {
+    id: "11111111-1111-4111-8111-111111111111",
+    name: "Parent's bank",
+    mode: "rules",
+    version: 3,
+    backfill_status: "completed",
+    shared: true,
+    owner: { display_name: "Alex Parent", email: "alex@example.com" },
+    created_at: "2026-12-01T00:00:00.000Z",
+    updated_at: "2026-12-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+export function makeIncomingShare(overrides: Partial<IncomingShare> = {}): IncomingShare {
+  return {
+    id: "66666666-6666-4666-8666-666666666666",
+    stream_id: "11111111-1111-4111-8111-111111111111",
+    stream_name: "Parent's bank",
+    status: "pending",
+    invited_at: "2026-12-09T07:00:00.000Z",
+    expires_at: "2099-12-23T07:00:00.000Z",
+    accepted_at: null,
+    owner: { display_name: "Alex Parent", email: "alex@example.com" },
+    ...overrides,
+  };
+}
+
+/** A shared-stream page: only the reduced field set the contract allows. */
+export function makeSharedMessagePage(ids: string[], nextCursor: string | null): StreamMessageList {
+  return {
+    messages: ids.map((id, index) => {
+      const { id: mid, sender, body, received_at, direction } = makeStreamMessage(id);
+      return { id: mid, sender, body, received_at, direction, membership_seq: index + 1 };
+    }),
+    next_cursor: nextCursor,
+    limit: 50,
+    order: "received_at",
   };
 }

@@ -3,6 +3,7 @@ import { useFetcher } from "react-router-dom";
 import { groupFieldErrors } from "../error-paths";
 import type { StreamActionFailure } from "../loaders";
 import { inviteActionPath, isInviteSucceeded, type InviteSucceeded } from "../share-actions";
+import { isPlausibleEmail } from "../share-email";
 import { FieldErrorText } from "./FieldErrorText";
 import { ShareInviteNotes } from "./ShareInviteNotes";
 import { ShareInviteSuccess } from "./ShareInviteSuccess";
@@ -15,6 +16,7 @@ type Props = {
 export function ShareInviteForm({ streamId, onDone }: Props) {
   const fetcher = useFetcher<InviteSucceeded | StreamActionFailure>();
   const [email, setEmail] = useState("");
+  const [attempted, setAttempted] = useState(false);
   const submitting = fetcher.state !== "idle";
 
   if (isInviteSucceeded(fetcher.data)) {
@@ -24,6 +26,7 @@ export function ShareInviteForm({ streamId, onDone }: Props) {
         onDone={onDone}
         onAnother={() => {
           setEmail("");
+          setAttempted(false);
           fetcher.reset();
         }}
       />
@@ -31,11 +34,15 @@ export function ShareInviteForm({ streamId, onDone }: Props) {
   }
 
   const failure = fetcher.data;
-  const emailErrors = failure ? (groupFieldErrors(failure.errors).get("email") ?? []) : [];
+  const serverEmailErrors = failure ? (groupFieldErrors(failure.errors).get("email") ?? []) : [];
+  const emailErrors =
+    attempted && !isPlausibleEmail(email) ? ["Enter a valid email address."] : serverEmailErrors;
   const invalid = emailErrors.length > 0;
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setAttempted(true);
+    if (!isPlausibleEmail(email)) return;
     fetcher.submit(
       { email },
       { method: "post", encType: "application/json", action: inviteActionPath(streamId) },
@@ -70,7 +77,7 @@ export function ShareInviteForm({ streamId, onDone }: Props) {
           className="btn btn-primary"
           disabled={submitting || email.trim().length === 0}
         >
-          {submitting ? "Sending…" : "Send invite"}
+          {submitting ? "Inviting…" : "Send invite"}
         </button>
       </div>
     </form>

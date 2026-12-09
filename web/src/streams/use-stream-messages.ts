@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useFetcher } from "react-router-dom";
 import type { StreamMessageList } from "../api/types";
 import {
@@ -21,18 +21,19 @@ export function useStreamMessages(streamId: string, firstPage: StreamMessageList
   if (synced !== loaded) setLoaded(synced);
 
   const nextCursor = nextCursorOf(synced, firstPage);
-  const loadMore = () => {
-    if (!nextCursor || fetcher.state !== "idle") return;
+  const { state, load } = fetcher;
+  const loadMore = useCallback(() => {
+    if (!nextCursor || state !== "idle") return;
     setLoaded(markRequested(synced));
     const params = new URLSearchParams({ cursor: nextCursor });
-    fetcher.load(`/streams/${encodeURIComponent(streamId)}/messages?${params.toString()}`);
-  };
+    load(`/streams/${encodeURIComponent(streamId)}/messages?${params.toString()}`);
+  }, [nextCursor, state, synced, load, streamId]);
 
   return {
     messages: visibleMessages(synced, firstPage),
     hasMore: nextCursor !== null,
-    loadingMore: fetcher.state !== "idle",
-    loadError: fetcher.data && !fetcher.data.ok ? fetcher.data.message : null,
+    loadingMore: state !== "idle",
+    loadFailure: fetcher.data && !fetcher.data.ok ? fetcher.data : null,
     loadMore,
   };
 }
