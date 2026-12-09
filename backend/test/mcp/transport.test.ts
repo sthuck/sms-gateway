@@ -311,7 +311,11 @@ describe("MCP streamable HTTP transport (STH-92)", () => {
       expect(listed.status).toBe(200);
       const tools = (listed.json as { result?: { tools?: unknown[] } }).result?.tools;
       expect(Array.isArray(tools)).toBe(true);
-      expect(tools!.some((t) => (t as { name?: string }).name === "ping")).toBe(true);
+      const names = tools!.map((t) => (t as { name?: string }).name);
+      expect(names).toEqual(
+        expect.arrayContaining(["list_streams", "get_stream_messages", "search_stream"]),
+      );
+      expect(names).not.toContain("ping");
     });
 
     it("revoked PAT gets 401 on the next call", async () => {

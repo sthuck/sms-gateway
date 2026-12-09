@@ -19,8 +19,8 @@ Separate Node process with **no database access**. Streamable HTTP at
 `POST /mcp` (`@modelcontextprotocol/sdk`). Auth is the existing owner PAT
 (`Authorization: Bearer smsg_pat_…`); MCP forwards the header to a cheap
 PAT-allow-listed API probe (`GET /v1/streams?limit=1`) over
-`API_INTERNAL_URL` and never validates the token itself. Real tools are
-STH-34.
+`API_INTERNAL_URL` and never validates the token itself. Tools:
+`list_streams`, `get_stream_messages`, `search_stream` (see `docs/mcp.md`).
 
 Required env (see `.env.example`):
 

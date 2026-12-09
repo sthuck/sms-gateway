@@ -109,7 +109,13 @@ export async function buildMcpApp(
         });
     }
 
-    const server = createMcpServer();
+    // Per-request tool context: forward THIS caller's Authorization only.
+    const server = createMcpServer({
+      api,
+      authorization: parsed.authorization,
+      clientIp,
+      ...(request.raw.aborted ? { signal: AbortSignal.abort() } : {}),
+    });
     // Stateless: omit sessionIdGenerator (exactOptionalPropertyTypes forbids
     // explicitly passing `undefined` for an optional `() => string` field).
     const transport = new StreamableHTTPServerTransport({

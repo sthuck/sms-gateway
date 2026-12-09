@@ -811,20 +811,22 @@ paths:
           required: false
           schema:
             type: string
-            minLength: 1
             maxLength: 200
           description: |
             Substring search over decrypted member bodies (owner only).
             Single-valued; repeating the param yields 400. NUL (`U+0000`)
-            is rejected with 400. Shared streams return
-            `search_not_supported_for_shared_stream`.
+            is rejected with 400. After trimming, an empty or whitespace-only
+            `q` is treated as no search (same as omitting `q`). Shared streams
+            return `search_not_supported_for_shared_stream`.
       responses:
         "200":
           description: |
             Stream message page. When `q` is set on an owned stream,
             `next_cursor` may be present even if fewer than `limit`
             messages matched, indicating the scan/time budget was
-            exhausted and more candidates may remain.
+            exhausted and more candidates may remain. With `order=sequence`,
+            `next_cursor` is always set (including the last search page) so
+            clients can poll for new matches.
           content:
             application/json:
               schema:
