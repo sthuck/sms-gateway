@@ -4,21 +4,20 @@ import type {
   PreviewStreamRequest,
   Stream,
   StreamMode,
-  StreamRule,
 } from "../api/types";
-import { rulesEqual, serializeRules } from "./rules";
+import { rulesEqual, serializeRules, toDraftRules, type DraftRule } from "./rules";
 
 export type StreamDraft = {
   name: string;
   mode: StreamMode;
-  rules: StreamRule[];
+  rules: DraftRule[];
 };
 
 export function draftFromStream(stream: Stream | null): StreamDraft {
   return {
     name: stream?.name ?? "",
     mode: stream?.mode ?? "rules",
-    rules: stream?.rules_json ?? [],
+    rules: toDraftRules(stream?.rules_json ?? []),
   };
 }
 
@@ -42,4 +41,9 @@ export function buildPatchBody(original: Stream, draft: StreamDraft): PatchStrea
 
 export function buildPreviewBody(draft: StreamDraft, limit: number): PreviewStreamRequest {
   return { mode: draft.mode, rules_json: serializeRules(draft.rules), limit };
+}
+
+/** Changes whenever the preview request would change (name edits do not). */
+export function previewKey(draft: StreamDraft): string {
+  return JSON.stringify(buildPreviewBody(draft, 0));
 }

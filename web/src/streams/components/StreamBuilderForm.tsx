@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useActionData, useNavigation } from "react-router-dom";
-import type { OwnerDevice, PreviewStreamResponse, Stream, StreamMode } from "../../api/types";
+import type { OwnerDevice, PreviewStreamResponse, Stream } from "../../api/types";
 import { config } from "../../config";
 import {
   errorsAt,
@@ -13,6 +13,7 @@ import type { StreamActionFailure } from "../loaders";
 import { RuleEditorContext, type RuleEditorValue } from "../rule-editor-context";
 import { hasIncompleteRules } from "../rules";
 import { draftFromStream, type StreamDraft } from "../stream-body";
+import { useStreamDraft } from "../use-stream-draft";
 import { useStreamPreview } from "../use-stream-preview";
 import { useSaveStream } from "../use-save-stream";
 import { BuilderErrors } from "./BuilderErrors";
@@ -35,9 +36,9 @@ export function StreamBuilderForm({
   initialPreview,
   aiEnabled = config.streamsAiEnabled,
 }: Props) {
-  const [draft, setDraft] = useState<StreamDraft>(() => draftFromStream(stream));
   const [submittedDraft, setSubmittedDraft] = useState<StreamDraft | null>(null);
   const preview = useStreamPreview(initialPreview);
+  const [draft, editDraft] = useStreamDraft(() => draftFromStream(stream), preview.schedulePreview);
   const saveStream = useSaveStream(stream);
   const actionData = useActionData() as StreamActionFailure | undefined;
   const saving = useNavigation().state !== "idle";
@@ -47,22 +48,11 @@ export function StreamBuilderForm({
   const allErrors = mergeFieldErrors(preview.state.errors, saveFailure?.errors ?? []);
   const errorMap = groupFieldErrors(allErrors);
 
-  const editRules = (rules: StreamDraft["rules"]) => {
-    const next = { ...draft, rules };
-    setDraft(next);
-    preview.schedulePreview(next);
-  };
-  const editMode = (mode: StreamMode) => {
-    const next = { ...draft, mode };
-    setDraft(next);
-    preview.schedulePreview(next);
-  };
-
   const editor: RuleEditorValue = {
     rules: draft.rules,
     errors: errorMap,
     devices,
-    onRulesChange: editRules,
+    updateRules: (update) => editDraft((current) => ({ rules: update(current.rules) })),
   };
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -74,7 +64,7 @@ export function StreamBuilderForm({
   const canSave = draft.name.trim().length > 0 && !hasIncompleteRules(draft.rules) && !saving;
 
   return (
-    <div ref={preview.cancelOnUnmountRef} className="builder">
+    <div className="builder">
       <form className="builder-form" onSubmit={onSubmit} noValidate>
         <BuilderErrors
           message={saveFailure?.error ?? null}
@@ -83,9 +73,13 @@ export function StreamBuilderForm({
         <StreamNameField
           value={draft.name}
           messages={errorsAt(errorMap, NAME_PATH)}
-          onChange={(name) => setDraft({ ...draft, name })}
+          onChange={(name) => editDraft({ name })}
         />
-        <StreamModeField mode={draft.mode} aiEnabled={aiEnabled} onChange={editMode} />
+        <StreamModeField
+          mode={draft.mode}
+          aiEnabled={aiEnabled}
+          onChange={(mode) => editDraft({ mode })}
+        />
         <fieldset className="builder-rules">
           <legend>Conditions</legend>
           <RuleEditorContext.Provider value={editor}>

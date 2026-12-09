@@ -1,4 +1,4 @@
-import type { AndGroup, OrGroup, StreamRule } from "../api/types";
+import type { AndGroup, BodyKeywordRule, OrGroup, StreamRule } from "../api/types";
 
 export const MAX_RULES_DEPTH = 8;
 export const MAX_RULES_NODES = 64;
@@ -10,9 +10,25 @@ export const MAX_STREAM_NAME_LEN = 120;
 export const MAX_SIM_SLOT = 9;
 
 export type RuleType = StreamRule["type"];
-export type GroupRule = AndGroup | OrGroup;
-export type LeafRule = Exclude<StreamRule, GroupRule>;
+
+/**
+ * Editor-side rule nodes. Each carries a stable `key` (React key / focus identity) that never
+ * reaches the API: `serializeRules` emits only the contract fields.
+ */
+type Keyed = { key: string };
+type PlainLeaf = Exclude<StreamRule, { type: "and" | "or" | "body_keyword" }>;
+export type DraftKeywordRule = BodyKeywordRule & Keyed & { keywordKeys: string[] };
+export type LeafRule = (PlainLeaf & Keyed) | DraftKeywordRule;
+export type GroupRule = Keyed & { type: "and" | "or"; rules: DraftRule[] };
+export type DraftRule = LeafRule | GroupRule;
 export type LeafRuleType = LeafRule["type"];
+export type LeafOf<T extends LeafRuleType> = Extract<LeafRule, { type: T }>;
+
+let keyCounter = 0;
+export function nextKey(): string {
+  keyCounter += 1;
+  return `r${keyCounter}`;
+}
 
 /** Index path from the top-level `rules_json` array down to a node. `[]` is the root list. */
 export type RulePath = readonly number[];
@@ -39,49 +55,74 @@ export const RULE_TYPE_LABELS: Record<RuleType, string> = {
   or: "Any of (OR)",
 };
 
-export function isGroup(rule: StreamRule): rule is GroupRule {
+export function isGroup<R extends { type: string }>(
+  rule: R,
+): rule is Extract<R, { type: "and" | "or" }> {
   return rule.type === "and" || rule.type === "or";
 }
 
-export function createLeafRule(type: LeafRuleType): LeafRule {
+/** Wrap API rules into editor nodes with fresh stable keys. */
+export function toDraftRules(rules: readonly StreamRule[]): DraftRule[] {
+  return rules.map(toDraftRule);
+}
+
+function toDraftRule(rule: StreamRule): DraftRule {
+  switch (rule.type) {
+    case "and":
+    case "or":
+      return { key: nextKey(), type: rule.type, rules: toDraftRules(rule.rules) };
+    case "body_keyword":
+      return {
+        key: nextKey(),
+        type: rule.type,
+        match: rule.match,
+        keywords: [...rule.keywords],
+        keywordKeys: rule.keywords.map(nextKey),
+      };
+    default:
+      return { ...rule, key: nextKey() };
+  }
+}
+
+export function createLeafRule(type: LeafRuleType, key = nextKey()): LeafRule {
   switch (type) {
     case "sender_equals":
     case "sender_prefix":
-      return { type, value: "" };
+      return { key, type, value: "" };
     case "sender_regex":
     case "body_regex":
-      return { type, pattern: "" };
+      return { key, type, pattern: "" };
     case "body_keyword":
-      return { type, match: "any", keywords: [""] };
+      return { key, type, match: "any", keywords: [""], keywordKeys: [nextKey()] };
     case "device":
-      return { type, device_id: "" };
+      return { key, type, device_id: "" };
     case "sim_slot":
-      return { type, slot: 0 };
+      return { key, type, slot: 0 };
   }
 }
 
 /** New groups start with one blank condition because the API rejects empty groups. */
 export function createGroup(type: "and" | "or"): GroupRule {
-  return { type, rules: [createLeafRule("sender_equals")] };
+  return { key: nextKey(), type, rules: [createLeafRule("sender_equals")] };
 }
 
 /** Switch a leaf to another leaf type, keeping the typed text when the shapes are compatible. */
 export function changeLeafType(rule: LeafRule, type: LeafRuleType): LeafRule {
-  const next = createLeafRule(type);
+  const next = createLeafRule(type, rule.key);
   if ("value" in rule && "value" in next) return { ...next, value: rule.value };
   if ("pattern" in rule && "pattern" in next) return { ...next, pattern: rule.pattern };
   return next;
 }
 
 export function changeGroupType(group: GroupRule, type: "and" | "or"): GroupRule {
-  return { type, rules: group.rules };
+  return { key: group.key, type, rules: group.rules };
 }
 
 function updateList(
-  list: StreamRule[],
+  list: DraftRule[],
   parentPath: RulePath,
-  fn: (siblings: StreamRule[]) => StreamRule[],
-): StreamRule[] {
+  fn: (siblings: DraftRule[]) => DraftRule[],
+): DraftRule[] {
   const [head, ...rest] = parentPath;
   if (head === undefined) return fn(list);
   return list.map((rule, index) =>
@@ -89,9 +130,9 @@ function updateList(
   );
 }
 
-export function getRuleAt(rules: StreamRule[], path: RulePath): StreamRule | undefined {
+export function getRuleAt(rules: DraftRule[], path: RulePath): DraftRule | undefined {
   let list = rules;
-  let found: StreamRule | undefined;
+  let found: DraftRule | undefined;
   for (const index of path) {
     found = list[index];
     if (!found) return undefined;
@@ -101,10 +142,10 @@ export function getRuleAt(rules: StreamRule[], path: RulePath): StreamRule | und
 }
 
 export function updateRuleAt(
-  rules: StreamRule[],
+  rules: DraftRule[],
   path: RulePath,
-  updater: (rule: StreamRule) => StreamRule,
-): StreamRule[] {
+  updater: (rule: DraftRule) => DraftRule,
+): DraftRule[] {
   const index = path[path.length - 1];
   if (index === undefined) return rules;
   return updateList(rules, path.slice(0, -1), (siblings) =>
@@ -112,7 +153,7 @@ export function updateRuleAt(
   );
 }
 
-export function removeRuleAt(rules: StreamRule[], path: RulePath): StreamRule[] {
+export function removeRuleAt(rules: DraftRule[], path: RulePath): DraftRule[] {
   const index = path[path.length - 1];
   if (index === undefined) return rules;
   return updateList(rules, path.slice(0, -1), (siblings) => siblings.filter((_, i) => i !== index));
@@ -120,10 +161,10 @@ export function removeRuleAt(rules: StreamRule[], path: RulePath): StreamRule[] 
 
 /** Append to the group at `groupPath` (`[]` appends to the top-level implicit AND). */
 export function appendRuleAt(
-  rules: StreamRule[],
+  rules: DraftRule[],
   groupPath: RulePath,
-  rule: StreamRule,
-): StreamRule[] {
+  rule: DraftRule,
+): DraftRule[] {
   return updateList(rules, groupPath, (siblings) => [...siblings, rule]);
 }
 
@@ -142,7 +183,7 @@ export function maxDepth(rules: readonly StreamRule[]): number {
 export type AddKind = "condition" | "group";
 
 /** Whether a new condition (1 node) or group (group + starter condition) fits the API limits. */
-export function canAddRule(rules: StreamRule[], groupPath: RulePath, kind: AddKind): boolean {
+export function canAddRule(rules: DraftRule[], groupPath: RulePath, kind: AddKind): boolean {
   const addedNodes = kind === "group" ? 2 : 1;
   const addedDepth = kind === "group" ? 2 : 1;
   return (
@@ -151,7 +192,7 @@ export function canAddRule(rules: StreamRule[], groupPath: RulePath, kind: AddKi
   );
 }
 
-function isCompleteLeaf(rule: LeafRule): boolean {
+function isCompleteLeaf(rule: Exclude<StreamRule, AndGroup | OrGroup>): boolean {
   switch (rule.type) {
     case "sender_equals":
     case "sender_prefix":
@@ -232,4 +273,28 @@ export function describeRule(rule: StreamRule): string {
     case "or":
       return "Any of";
   }
+}
+
+export function addKeyword(rule: DraftKeywordRule): DraftKeywordRule {
+  return {
+    ...rule,
+    keywords: [...rule.keywords, ""],
+    keywordKeys: [...rule.keywordKeys, nextKey()],
+  };
+}
+
+export function removeKeywordAt(rule: DraftKeywordRule, index: number): DraftKeywordRule {
+  return {
+    ...rule,
+    keywords: rule.keywords.filter((_, i) => i !== index),
+    keywordKeys: rule.keywordKeys.filter((_, i) => i !== index),
+  };
+}
+
+export function setKeywordAt(
+  rule: DraftKeywordRule,
+  index: number,
+  text: string,
+): DraftKeywordRule {
+  return { ...rule, keywords: rule.keywords.map((kw, i) => (i === index ? text : kw)) };
 }

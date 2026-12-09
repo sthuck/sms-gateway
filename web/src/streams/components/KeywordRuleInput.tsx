@@ -1,13 +1,20 @@
-import type { BodyKeywordRule } from "../../api/types";
 import { ruleFieldPath } from "../error-paths";
 import { useFieldErrors } from "../rule-editor-context";
-import { MAX_KEYWORD_LEN, MAX_KEYWORDS, type RulePath } from "../rules";
+import {
+  addKeyword,
+  MAX_KEYWORD_LEN,
+  MAX_KEYWORDS,
+  removeKeywordAt,
+  setKeywordAt,
+  type DraftKeywordRule,
+  type RulePath,
+} from "../rules";
 import { FieldErrorText } from "./FieldErrorText";
 
 type Props = {
-  rule: BodyKeywordRule;
+  rule: DraftKeywordRule;
   path: RulePath;
-  onChange: (rule: BodyKeywordRule) => void;
+  onChange: (rule: DraftKeywordRule) => void;
 };
 
 function KeywordInput({
@@ -48,9 +55,6 @@ export function KeywordRuleInput({ rule, path, onChange }: Props) {
   const listErrors = useFieldErrors(ruleFieldPath(path, "keywords"));
   const matchErrors = useFieldErrors(ruleFieldPath(path, "match"));
 
-  const setKeyword = (index: number, value: string) =>
-    onChange({ ...rule, keywords: rule.keywords.map((kw, i) => (i === index ? value : kw)) });
-
   return (
     <div className="rule-field">
       <select
@@ -66,14 +70,12 @@ export function KeywordRuleInput({ rule, path, onChange }: Props) {
       <ul className="keyword-list">
         {rule.keywords.map((keyword, index) => (
           <KeywordInput
-            key={index}
+            key={rule.keywordKeys[index] ?? index}
             path={path}
             index={index}
             value={keyword}
-            onChange={(value) => setKeyword(index, value)}
-            onRemove={() =>
-              onChange({ ...rule, keywords: rule.keywords.filter((_, i) => i !== index) })
-            }
+            onChange={(value) => onChange(setKeywordAt(rule, index, value))}
+            onRemove={() => onChange(removeKeywordAt(rule, index))}
           />
         ))}
       </ul>
@@ -82,7 +84,7 @@ export function KeywordRuleInput({ rule, path, onChange }: Props) {
         type="button"
         className="btn"
         disabled={rule.keywords.length >= MAX_KEYWORDS}
-        onClick={() => onChange({ ...rule, keywords: [...rule.keywords, ""] })}
+        onClick={() => onChange(addKeyword(rule))}
       >
         Add keyword
       </button>

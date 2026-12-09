@@ -14,7 +14,7 @@ import { FieldErrorText } from "./FieldErrorText";
 import { RuleLeafInput } from "./RuleLeafInput";
 
 export function RuleConditionEditor({ rule, path }: { rule: LeafRule; path: RulePath }) {
-  const { rules, onRulesChange } = useRuleEditor();
+  const { updateRules } = useRuleEditor();
   const nodeErrors = useFieldErrors(ruleNodePath(path));
   const typeErrors = useFieldErrors(`${ruleNodePath(path)}.type`);
 
@@ -25,7 +25,7 @@ export function RuleConditionEditor({ rule, path }: { rule: LeafRule; path: Rule
           aria-label="Condition type"
           value={rule.type}
           onChange={(event) =>
-            onRulesChange(
+            updateRules((rules) =>
               updateRuleAt(rules, path, (current) =>
                 changeLeafType(current as LeafRule, event.target.value as LeafRuleType),
               ),
@@ -42,12 +42,12 @@ export function RuleConditionEditor({ rule, path }: { rule: LeafRule; path: Rule
         <RuleLeafInput
           rule={rule}
           path={path}
-          onChange={(next) => onRulesChange(updateRuleAt(rules, path, () => next))}
+          onChange={(next) => updateRules((rules) => updateRuleAt(rules, path, () => next))}
         />
         <button
           type="button"
           className="btn btn-text"
-          onClick={() => onRulesChange(removeRuleAt(rules, path))}
+          onClick={() => updateRules((rules) => removeRuleAt(rules, path))}
         >
           Remove condition
         </button>

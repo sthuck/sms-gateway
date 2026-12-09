@@ -96,4 +96,19 @@ describe("createApiClient", () => {
     }
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
+
+  it("passes an abort signal through to fetch", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(
+      async () =>
+        new Response("{}", { status: 200, headers: { "content-type": "application/json" } }),
+    );
+    const client = createApiClient({ fetchImpl, getCsrfToken: () => null });
+    const controller = new AbortController();
+
+    await client.post("/v1/streams:preview", { mode: "rules" }, { signal: controller.signal });
+    await client.get("/v1/auth/me");
+
+    expect(fetchImpl.mock.calls[0]?.[1]).toMatchObject({ signal: controller.signal });
+    expect(fetchImpl.mock.calls[1]?.[1]).not.toHaveProperty("signal");
+  });
 });

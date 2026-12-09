@@ -1,33 +1,81 @@
 import type { StreamMessage, StreamMessageList } from "../api/types";
 
-export type AccumulatedMessages = {
-  /** The loader page this state was built on; a new loader page resets accumulation. */
+/**
+ * Only fetched state lives here: the loader page the "load more" pages were requested against,
+ * plus those pages. The visible list is derived by `visibleMessages`.
+ */
+export type LoadedPages = {
   base: StreamMessageList;
-  /** The last fetched page already merged, to avoid merging it twice. */
-  merged: StreamMessageList | null;
-  messages: StreamMessage[];
-  nextCursor: string | null;
+  pages: StreamMessageList[];
+  /** The last fetcher result already taken into account (appended or deliberately dropped). */
+  consumed: StreamMessageList | null;
 };
 
-export function startAccumulating(base: StreamMessageList): AccumulatedMessages {
-  return { base, merged: null, messages: base.messages, nextCursor: base.next_cursor };
+export function startPages(base: StreamMessageList): LoadedPages {
+  return { base, pages: [], consumed: null };
 }
 
-/** Derive the visible list from the loader page plus the latest fetched "load more" page. */
-export function reconcileMessages(
-  state: AccumulatedMessages,
+export function visibleMessages(state: LoadedPages, base: StreamMessageList): StreamMessage[] {
+  const seen = new Set<string>();
+  const messages: StreamMessage[] = [];
+  for (const message of [...base.messages, ...state.pages.flatMap((page) => page.messages)]) {
+    if (!seen.has(message.id)) {
+      seen.add(message.id);
+      messages.push(message);
+    }
+  }
+  return messages;
+}
+
+export function nextCursorOf(state: LoadedPages, base: StreamMessageList): string | null {
+  const last = state.pages.at(-1);
+  return last ? last.next_cursor : base.next_cursor;
+}
+
+/** Messages sort newest first by (received_at, id); `true` when `a` is not newer than `b`. */
+function isNotNewer(a: StreamMessage, b: StreamMessage): boolean {
+  const byTime = Date.parse(a.received_at) - Date.parse(b.received_at);
+  return byTime !== 0 ? byTime < 0 : a.id <= b.id;
+}
+
+/**
+ * Loaded pages stay valid after a refresh only if the new first page still reaches back to the
+ * previous newest message (so new arrivals leave no gap) and more pages exist beyond it.
+ */
+function keepsContinuity(previous: StreamMessageList, next: StreamMessageList): boolean {
+  const oldNewest = previous.messages[0];
+  const newOldest = next.messages.at(-1);
+  if (!oldNewest || !newOldest || next.next_cursor === null) return false;
+  return isNotNewer(newOldest, oldNewest);
+}
+
+/** Bring state in line with the current loader page and the latest fetcher result. */
+export function syncPages(
+  state: LoadedPages,
   base: StreamMessageList,
   fetched: StreamMessageList | null | undefined,
-): AccumulatedMessages {
-  if (state.base !== base) return { ...startAccumulating(base), merged: fetched ?? null };
-  if (!fetched || fetched === state.merged) return state;
-  const current = state;
-  const known = new Set(current.messages.map((m) => m.id));
-  const fresh = fetched.messages.filter((m) => !known.has(m.id));
-  return {
-    base: current.base,
-    merged: fetched,
-    messages: [...current.messages, ...fresh],
-    nextCursor: fetched.next_cursor,
-  };
+): LoadedPages {
+  let current = state;
+  if (current.base !== base) {
+    current = { base, pages: carryPages(current, base), consumed: current.consumed };
+  }
+  if (fetched && fetched !== current.consumed) {
+    current = { ...current, pages: [...current.pages, fetched], consumed: fetched };
+  }
+  return current;
+}
+
+/**
+ * On refresh, fold everything the user had loaded into one carried page that continues after
+ * the new first page, when no gap can exist between them; otherwise drop it.
+ */
+function carryPages(previous: LoadedPages, next: StreamMessageList): StreamMessageList[] {
+  if (previous.pages.length === 0 || !keepsContinuity(previous.base, next)) return [];
+  return [
+    {
+      messages: visibleMessages(previous, previous.base),
+      next_cursor: nextCursorOf(previous, previous.base),
+      limit: previous.base.limit,
+    },
+  ];
 }

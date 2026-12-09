@@ -1,4 +1,4 @@
-import type { ApiClient } from "../api/client";
+import type { ApiClient, RequestOptions } from "../api/client";
 import type {
   CreateStreamRequest,
   PatchStreamRequest,
@@ -40,5 +40,5 @@ export const patchStream = (api: Client, id: string, body: PatchStreamRequest) =
 
 export const deleteStream = (api: Client, id: string) => api.delete<void>(streamPath(id));
 
-export const previewStream = (api: Client, body: PreviewStreamRequest) =>
-  api.post<PreviewStreamResponse>("/v1/streams:preview", body);
+export const previewStream = (api: Client, body: PreviewStreamRequest, options?: RequestOptions) =>
+  api.post<PreviewStreamResponse>("/v1/streams:preview", body, options);

@@ -21,6 +21,7 @@ import {
   patchStream,
   previewStream,
 } from "./api";
+import { failureMessage, isUnauthorized } from "./failure";
 import { hasIncompleteRules } from "./rules";
 import { buildPreviewBody, draftFromStream } from "./stream-body";
 
@@ -40,7 +41,8 @@ export type StreamDetailData = {
 };
 
 /** Result of a fetcher-driven read; failures are data so they never replace the whole page. */
-export type FetchOutcome<T> = { ok: true; data: T } | { ok: false; message: string };
+export type FetchOutcome<T> =
+  { ok: true; data: T } | { ok: false; message: string; status: number | null };
 
 export type StreamActionFailure = { error: string; errors: ProblemFieldError[] };
 
@@ -54,17 +56,20 @@ export const streamsListLoader = (api: Client) => (): Promise<StreamsListData> =
 
 export const streamBuilderLoader =
   (api: Client) =>
-  async ({ params }: LoaderFunctionArgs): Promise<StreamBuilderData> => {
-    const [stream, devices] = await Promise.all([
-      params.streamId ? getStream(api, params.streamId) : Promise.resolve(null),
-      fetchAllDevices(api).catch(() => [] as OwnerDevice[]),
+  async ({ params, request }: LoaderFunctionArgs): Promise<StreamBuilderData> => {
+    const devicesRequest = fetchAllDevices(api).catch(() => [] as OwnerDevice[]);
+    const stream = params.streamId ? await getStream(api, params.streamId) : null;
+    const [devices, initialPreview] = await Promise.all([
+      devicesRequest,
+      loadInitialPreview(api, stream, request.signal),
     ]);
-    return { stream, devices, initialPreview: await loadInitialPreview(api, stream) };
+    return { stream, devices, initialPreview };
   };
 
 async function loadInitialPreview(
   api: Client,
   stream: Stream | null,
+  signal: AbortSignal,
 ): Promise<PreviewStreamResponse | null> {
   if (!stream || stream.rules_json.length === 0 || hasIncompleteRules(stream.rules_json)) {
     return null;
@@ -73,6 +78,7 @@ async function loadInitialPreview(
     return await previewStream(
       api,
       buildPreviewBody(draftFromStream(stream), config.streamPreviewLimit),
+      { signal },
     );
   } catch {
     return null;
@@ -87,15 +93,14 @@ export const streamDetailLoader =
     return { stream, messages };
   };
 
-/** Failures other than 401 become data; 401 is rethrown so the session handler takes over. */
+/** Everything except 401 becomes data, so one failed poll or fetch never replaces the page. */
 async function settle<T>(read: () => Promise<T>): Promise<FetchOutcome<T>> {
   try {
     return { ok: true, data: await read() };
   } catch (error) {
-    if (error instanceof ApiError && error.status !== 401) {
-      return { ok: false, message: error.message };
-    }
-    throw error;
+    const message = isUnauthorized(error) ? null : failureMessage(error);
+    if (message === null) throw error;
+    return { ok: false, message, status: error instanceof ApiError ? error.status : null };
   }
 }
 
@@ -117,10 +122,12 @@ async function runMutation(
   try {
     return await mutate();
   } catch (error) {
-    if (error instanceof ApiError && error.status !== 401) {
-      return { error: error.message, errors: error.problem?.errors ?? [] };
-    }
-    throw error;
+    const message = isUnauthorized(error) ? null : failureMessage(error);
+    if (message === null) throw error;
+    return {
+      error: message,
+      errors: error instanceof ApiError ? (error.problem?.errors ?? []) : [],
+    };
   }
 }
 

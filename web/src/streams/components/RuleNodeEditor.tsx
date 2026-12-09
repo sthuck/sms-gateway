@@ -1,9 +1,8 @@
-import type { StreamRule } from "../../api/types";
-import { isGroup, type RulePath } from "../rules";
+import { isGroup, type DraftRule, type RulePath } from "../rules";
 import { RuleConditionEditor } from "./RuleConditionEditor";
 import { RuleGroupEditor } from "./RuleGroupEditor";
 
-export function RuleNodeEditor({ rule, path }: { rule: StreamRule; path: RulePath }) {
+export function RuleNodeEditor({ rule, path }: { rule: DraftRule; path: RulePath }) {
   return (
     <li className="rule-node">
       {isGroup(rule) ? (

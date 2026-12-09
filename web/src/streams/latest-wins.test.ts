@@ -104,6 +104,27 @@ describe("createLatestWinsDebouncer", () => {
     expect(onResult).not.toHaveBeenCalled();
   });
 
+  it("aborts a superseded in-flight request", async () => {
+    const { debouncer } = setup();
+    const signals: AbortSignal[] = [];
+    const never = () => new Promise<string>(() => {});
+    debouncer.schedule((signal) => {
+      signals.push(signal);
+      return never();
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(signals[0]?.aborted).toBe(false);
+    debouncer.schedule((signal) => {
+      signals.push(signal);
+      return never();
+    });
+    expect(signals[0]?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(signals[1]?.aborted).toBe(false);
+    debouncer.cancel();
+    expect(signals[1]?.aborted).toBe(true);
+  });
+
   it("converts synchronous task errors into onError", async () => {
     const { debouncer, onError } = setup();
     debouncer.schedule(() => {

@@ -174,4 +174,156 @@ describe("StreamDetailPage", () => {
     });
     expect(screen.getByRole("link", { name: "Back to streams" })).toBeInTheDocument();
   });
+
+  it("keeps the page through a network error while polling and recovers", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let mode: "ok" | "offline" = "ok";
+    let status: Stream["backfill_status"] = "pending";
+    mockStream(
+      () => {
+        if (mode === "offline") throw new TypeError("Failed to fetch");
+        return { ...stream, backfill_status: status };
+      },
+      { "": makeMessagePage([], null) },
+    );
+    renderStreams(api as MockApi, `/streams/${stream.id}`);
+    await screen.findByText("Pending");
+
+    mode = "offline";
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100);
+    });
+    expect(await screen.findByText(/Could not refresh the backfill status/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Bank alerts" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    mode = "ok";
+    status = "completed";
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100);
+    });
+    expect(await screen.findByText("Completed")).toBeInTheDocument();
+    expect(screen.queryByText(/Could not refresh/)).not.toBeInTheDocument();
+  });
+
+  it("stops polling when the stream no longer exists", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let gone = false;
+    mockStream(
+      () => {
+        if (gone) throw new ApiError(404, "Stream not found");
+        return { ...stream, backfill_status: "running" };
+      },
+      { "": makeMessagePage([], null) },
+    );
+    renderStreams(api as MockApi, `/streams/${stream.id}`);
+    await screen.findByText("Running");
+
+    gone = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100);
+    });
+    expect(await screen.findByText(/This stream no longer exists/)).toBeInTheDocument();
+    const settled = pollCalls().length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(pollCalls()).toHaveLength(settled);
+  });
+
+  it("backs off, then stops with a resume option when the backfill never finishes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mockStream(() => ({ ...stream, backfill_status: "pending" }), {
+      "": makeMessagePage([], null),
+    });
+    renderStreams(api as MockApi, `/streams/${stream.id}`);
+    await screen.findByText("Pending");
+    const initial = pollCalls().length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_500);
+    });
+    expect(pollCalls().length - initial).toBe(5);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_000);
+    });
+    expect(pollCalls().length - initial).toBe(6);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_000);
+    });
+    expect(pollCalls().length - initial).toBe(6);
+
+    for (let second = 0; second < 600; second += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+    }
+    expect(await screen.findByText(/taking longer than expected/)).toBeInTheDocument();
+    const stalled = pollCalls().length;
+    expect(stalled - initial).toBe(30);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+    });
+    expect(pollCalls()).toHaveLength(stalled);
+
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(pollCalls().length).toBeGreaterThan(stalled));
+    expect(screen.queryByText(/taking longer than expected/)).not.toBeInTheDocument();
+  });
+
+  it("pauses polling while the tab is hidden", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mockStream(() => ({ ...stream, backfill_status: "running" }), {
+      "": makeMessagePage([], null),
+    });
+    renderStreams(api as MockApi, `/streams/${stream.id}`);
+    await screen.findByText("Running");
+
+    let hidden = true;
+    vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const paused = pollCalls().length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(pollCalls()).toHaveLength(paused);
+
+    hidden = false;
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(2100);
+    });
+    expect(pollCalls().length).toBeGreaterThan(paused);
+  });
+
+  it("keeps pages loaded with Load more when refreshing the first page", async () => {
+    const at = (n: number) => new Date(Date.UTC(2026, 11, 2, 10, 0, 0) - n * 1000).toISOString();
+    const msg = (id: string, n: number) => ({
+      ...makeMessagePage([id], null).messages[0]!,
+      received_at: at(n),
+    });
+    const pages: Record<string, ReturnType<typeof makeMessagePage>> = {
+      "": { messages: [msg("m1", 0), msg("m2", 1)], next_cursor: "c2", limit: 50 },
+      c2: { messages: [msg("m3", 2)], next_cursor: "c3", limit: 50 },
+    };
+    mockStream(() => stream, pages);
+    const user = userEvent.setup();
+    renderStreams(api as MockApi, `/streams/${stream.id}`);
+
+    await user.click(await screen.findByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("Message m3")).toBeInTheDocument();
+
+    pages[""] = { messages: [msg("m0", -1), msg("m1", 0)], next_cursor: "c1b", limit: 50 };
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+
+    expect(await screen.findByText("Message m0")).toBeInTheDocument();
+    expect(screen.getByText("Message m2")).toBeInTheDocument();
+    expect(screen.getByText("Message m3")).toBeInTheDocument();
+    const order = screen.getAllByText(/^Message m/).map((el) => el.textContent);
+    expect(order).toEqual(["Message m0", "Message m1", "Message m2", "Message m3"]);
+    expect(screen.getByRole("button", { name: "Load more" })).toBeInTheDocument();
+  });
 });

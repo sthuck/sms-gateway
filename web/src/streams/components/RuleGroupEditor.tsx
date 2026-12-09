@@ -1,10 +1,10 @@
-import type { StreamRule } from "../../api/types";
 import { RULES_ROOT_PATH, ruleNodePath } from "../error-paths";
 import { useFieldErrors, useRuleEditor } from "../rule-editor-context";
 import {
   changeGroupType,
   removeRuleAt,
   updateRuleAt,
+  type DraftRule,
   type GroupRule,
   type RulePath,
 } from "../rules";
@@ -12,25 +12,25 @@ import { AddRuleControls } from "./AddRuleControls";
 import { FieldErrorText } from "./FieldErrorText";
 import { RuleNodeEditor } from "./RuleNodeEditor";
 
-function GroupChildren({ rules, path }: { rules: StreamRule[]; path: RulePath }) {
+function GroupChildren({ rules, path }: { rules: DraftRule[]; path: RulePath }) {
   return (
     <ol className="rule-list">
       {rules.map((rule, index) => (
-        <RuleNodeEditor key={index} rule={rule} path={[...path, index]} />
+        <RuleNodeEditor key={rule.key} rule={rule} path={[...path, index]} />
       ))}
     </ol>
   );
 }
 
 function GroupHeader({ group, path }: { group: GroupRule; path: RulePath }) {
-  const { rules, onRulesChange } = useRuleEditor();
+  const { updateRules } = useRuleEditor();
   return (
     <div className="rule-group-header">
       <select
         aria-label="Group operator"
         value={group.type}
         onChange={(event) =>
-          onRulesChange(
+          updateRules((rules) =>
             updateRuleAt(rules, path, (current) =>
               changeGroupType(current as GroupRule, event.target.value as "and" | "or"),
             ),
@@ -43,7 +43,7 @@ function GroupHeader({ group, path }: { group: GroupRule; path: RulePath }) {
       <button
         type="button"
         className="btn btn-text"
-        onClick={() => onRulesChange(removeRuleAt(rules, path))}
+        onClick={() => updateRules((rules) => removeRuleAt(rules, path))}
       >
         Remove group
       </button>
@@ -67,7 +67,7 @@ export function RuleGroupEditor({ group, path }: { group: GroupRule; path: RuleP
 }
 
 /** The top-level `rules_json` array, an implicit AND. */
-export function RootRuleGroup({ rules }: { rules: StreamRule[] }) {
+export function RootRuleGroup({ rules }: { rules: DraftRule[] }) {
   const { messages, errorId } = useFieldErrors(RULES_ROOT_PATH);
   return (
     <div className="rule-group rule-root" role="group" aria-label="Conditions">
