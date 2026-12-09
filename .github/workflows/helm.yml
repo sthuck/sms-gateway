@@ -33,4 +33,14 @@ jobs:
           --set mcp.publicUrl=https://sms.example.com
           --set ingress.enabled=true
           >/dev/null
+      - name: helm template refuses mcp.replicaCount>1
+        run: |
+          if helm template sms-gateway deploy/helm/sms-gateway \
+            --set mcp.enabled=true \
+            --set mcp.publicUrl=https://sms.example.com \
+            --set mcp.replicaCount=2 >/dev/null 2>/tmp/helm-mcp-replicas.err; then
+            echo "expected helm template to fail for mcp.replicaCount>1" >&2
+            exit 1
+          fi
+          grep -q 'mcp.replicaCount must be 1' /tmp/helm-mcp-replicas.err
 

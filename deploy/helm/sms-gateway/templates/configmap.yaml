@@ -119,6 +119,9 @@ data:
   {{- end }}
   MCP_RATE_LIMIT_PER_TOKEN: {{ .Values.mcp.rateLimitPerToken | quote }}
   MCP_RATE_LIMIT_WINDOW_SEC: {{ .Values.mcp.rateLimitWindowSec | quote }}
+  MCP_RATE_LIMIT_PER_IP: {{ .Values.mcp.rateLimitPerIp | quote }}
+  MCP_RATE_LIMIT_IP_WINDOW_SEC: {{ .Values.mcp.rateLimitIpWindowSec | quote }}
+  MCP_RATE_LIMIT_MAX_BUCKETS: {{ .Values.mcp.rateLimitMaxBuckets | quote }}
   MCP_BODY_LIMIT_BYTES: {{ .Values.mcp.bodyLimitBytes | quote }}
   MCP_UPSTREAM_TIMEOUT_MS: {{ .Values.mcp.upstreamTimeoutMs | quote }}
   MCP_REQUEST_TIMEOUT_MS: {{ .Values.mcp.requestTimeoutMs | quote }}

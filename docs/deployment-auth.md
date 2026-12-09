@@ -253,12 +253,18 @@ behind Access.
 
 - The owner PAT is **still required** by the app (format gate before body parse,
   then upstream probe).
-- Rely on MCP's **per-token rate limit** (default 120 / 60 s; see
-  `docs/schema.md` Limits) and add a recommended Cloudflare **WAF rate-limit
-  rule** on `/mcp` (e.g. by IP / JA3) as a second layer.
+- App limits: per-token buckets exist only after a successful PAT probe; missing
+  / malformed / failed-probe traffic is limited per client IP (see
+  `docs/schema.md` Limits). **A per-token limit cannot stop a random-token
+  flood** — each distinct well-formed token still triggers an upstream PAT
+  probe until the per-IP budget is exhausted.
+- A Cloudflare **WAF per-IP rate-limit rule on `/mcp` is REQUIRED** for option
+  B (not optional): it bounds probe amplification and random-token floods
+  before they reach the app. Example: rate by client IP (or JA3) on path
+  `/mcp`.
 - Residual risk: `/mcp` is reachable from the internet without edge identity.
-  Anyone who obtains a PAT can call tools until the token is revoked; rate
-  limits (app + WAF) are the remaining controls. Do **not** Bypass `/v1/*` or
+  Anyone who obtains a PAT can call tools until the token is revoked; WAF +
+  app IP/token limits are the remaining controls. Do **not** Bypass `/v1/*` or
   the rest of the hostname.
 
 ### Helm wiring

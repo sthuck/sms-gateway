@@ -11,8 +11,7 @@ export type ListStreamsDeps = {
 };
 
 export const DEFAULT_STREAM_LIST_LIMIT = 50;
-/** Raised to 200 so MCP `list_streams` can omit cursor pagination (STH-93). */
-export const MAX_STREAM_LIST_LIMIT = 200;
+export const MAX_STREAM_LIST_LIMIT = 100;
 
 /** Owned stream in the merged list (includes rules / AI prompt). */
 export type OwnedListedStream = Stream & { shared: false };

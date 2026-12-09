@@ -1,4 +1,7 @@
 {{- if .Values.mcp.enabled }}
+{{- if gt (.Values.mcp.replicaCount | int) 1 }}
+{{- fail "mcp.replicaCount must be 1: the MCP rate limiter is in-memory and does not share counters across replicas (STH-93/STH-108)" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

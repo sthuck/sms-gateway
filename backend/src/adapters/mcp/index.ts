@@ -29,9 +29,13 @@ export {
 export {
   createInMemoryFixedWindowRateLimiter,
   hashMcpTokenForRateLimit,
+  mcpIpRateLimitBucketKey,
   mcpPatRateLimitBucketKey,
   rateLimitHeaders,
   DEFAULT_MCP_RATE_LIMIT_PER_TOKEN,
   DEFAULT_MCP_RATE_LIMIT_WINDOW_SEC,
+  DEFAULT_MCP_RATE_LIMIT_PER_IP,
+  DEFAULT_MCP_RATE_LIMIT_IP_WINDOW_SEC,
+  DEFAULT_MCP_RATE_LIMIT_MAX_BUCKETS,
   type McpRateLimiter,
 } from "./rate-limit.js";

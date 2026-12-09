@@ -15,7 +15,7 @@ consent paths on this process — only `/mcp` (plus `/healthz` / `/readyz`).
 
 | Tool | REST backing | Notes |
 | --- | --- | --- |
-| `list_streams` | `GET /v1/streams` | Own streams **and** streams shared with the caller. Shared items omit `rules_json` / `ai_prompt`. Limit `1..200` (no cursor). Shared `name` and `owner.display_name` / `owner.email` are returned under `untrusted_*` wrappers. |
+| `list_streams` | `GET /v1/streams` | Own streams **and** streams shared with the caller. Shared items omit `rules_json` / `ai_prompt`. Limit `1..100` (no cursor; raising the REST max is STH-106). Shared `name` and `owner.display_name` / `owner.email` are returned under `untrusted_*` wrappers. |
 | `get_stream_messages` | `GET /v1/streams/{id}/messages` | Owned or `active` shared stream. Passes through `order` / `cursor` / `limit`. Use `order=sequence` for agent resume/poll (STH-80). Limit `1..200`. Bodies → `untrusted_body`; senders → `untrusted_sender`. |
 | `search_stream` | `GET /v1/streams/{id}/messages?q=` | Own streams only (STH-91). Same scan budget as inbox `q` (`q` max 200 chars). **Shared streams** return a tool error (`search_not_supported_for_shared_stream`). |
 
@@ -44,14 +44,18 @@ client-settable `channel=mcp` tag (deferred).
 
 ## Rate limit
 
-MCP enforces its own per-token fixed-window limit (same decision shape as the
+MCP enforces bounded in-memory fixed-window limits (same decision shape as the
 REST `consumeRateLimit` limiter: `limit` / `remaining` / `resetSec` /
-`retryAfterSec`). The bucket key is `mcp:pat:` + `sha256(token)` — the raw
-token is never stored or logged. Default **120 requests / 60 s**
-(`MCP_RATE_LIMIT_PER_TOKEN` / `MCP_RATE_LIMIT_WINDOW_SEC`). Exceeding the
-budget returns HTTP `429` with `Retry-After` (and `RateLimit-*` headers). The
-limit covers every authenticated `POST /mcp`, including `search_stream` (owner
-`q` search has no separate REST rate limit). See `docs/schema.md` Limits.
+`retryAfterSec`). Exceeding a budget returns HTTP `429` with `Retry-After`
+(and `RateLimit-*` headers). Maps are LRU-capped and lazily swept.
+
+| Bucket | When | Default | Key |
+| --- | --- | --- | --- |
+| Per-token | After a successful PAT probe (covers every tool call, including `search_stream`) | 120 / 60 s | `mcp:pat:` + `sha256(token)` — raw token never stored/logged |
+| Per-IP | Missing/malformed bearer, or a failed PAT probe | 60 / 60 s | `mcp:ip:` + `request.ip` |
+
+Helm refuses `mcp.replicaCount > 1` because these counters are per-process.
+See `docs/schema.md` Limits.
 
 ## Tool-error mapping
 

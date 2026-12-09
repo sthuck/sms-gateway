@@ -189,6 +189,7 @@ migrations:
 mcp:
   # Streamable HTTP MCP process (PAT-only; no DATABASE_URL). See docs/mcp.md.
   enabled: false
+  # Must stay 1: in-memory rate limiters do not share across replicas (chart fails otherwise).
   replicaCount: 1
   command: ["node", "dist/mcp.js"]
   service:
@@ -201,13 +202,16 @@ mcp:
   apiInternalUrl: ""
   # Comma-separated browser Origins for DNS-rebinding protection (empty = browsers denied).
   allowedOrigins: ""
-  # Fastify trustProxy: false | hop count | CIDR list. Production refuses boolean true
-  # unless trustedProxies is set (see MCP_TRUSTED_PROXIES).
+  # Fastify trustProxy: false | hop count (1..5 in production) | non-catch-all CIDR list.
+  # Production refuses boolean true, hop counts >5, and 0.0.0.0/0 / ::/0.
   trustProxy: "false"
   # Explicit hop count or CIDR list (e.g. Cloudflare ranges). Wins over trustProxy when set.
   trustedProxies: ""
   rateLimitPerToken: "120"
   rateLimitWindowSec: "60"
+  rateLimitPerIp: "60"
+  rateLimitIpWindowSec: "60"
+  rateLimitMaxBuckets: "4096"
   bodyLimitBytes: "1048576"
   upstreamTimeoutMs: "5000"
   requestTimeoutMs: "30000"

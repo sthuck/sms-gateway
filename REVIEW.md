@@ -517,3 +517,14 @@ Source: [PR #30 review](https://github.com/sthuck/sms-gateway/pull/30). Mediums 
 | 2026-12-09 | Backend | tool auth after probe | minor | A token revoked between the transport PAT probe and a tool call surfaces as a tool error `Unauthorized`, not a transport 401. | Documented in `docs/mcp.md`; leave as-is unless product wants a re-probe per tool. |
 | 2026-12-09 | Backend | `list-stream-messages.ts` ~382-384 | minor | With a non-empty last search page the resume cursor trails the last match, not the last scanned row, so the next poll re-scans trailing non-matches (bounded by the 500-row scan cap). | Acceptable; optional cursor-from-last-scanned optimisation later. |
 | 2026-12-09 | Backend | stream search tests | minor | Empty-page sequence+`q` coverage was missing; wall-clock budget test could flake on a slow runner. | **Cheap-fixed in STH-93:** added empty sequence+`q` page test; wall-clock test now uses an injected clock (no `setTimeout`). |
+
+## STH-93 review (PR #31), deferred
+
+Source: [PR #31 review](https://github.com/sthuck/sms-gateway/pull/31). HIGH STH-108 (unbounded pre-auth rate-limit map) is fixed in this follow-up: per-token buckets only after a successful probe, separate bounded per-IP limiter for pre-auth/failed probes, LRU cap + lazy expiry sweep. DMA decided M1 (Helm `fail` when `mcp.replicaCount > 1`) and M4 (revert streams list max 200 → leave at 100; raise in STH-106). Remaining deferred items:
+
+| Date | Area | Location | Severity | Description | Suggestion |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-09 | Helm | `networkpolicy-mcp.yaml` | minor | `policyTypes: [Egress]` only — any pod can reach MCP; no ingress restriction. | Add an ingress rule from the ingress controller, or document that ingress is unrestricted. |
+| 2026-12-09 | Backend | `tools.ts` `wrapUntrustedStreamList` | minor | Wraps attacker-controlled fields only when `shared === true`. If the API omitted `shared`, name/owner would pass through raw. | Treat `shared !== false` as shared (fail closed). |
+| 2026-12-09 | Backend | MCP transport redaction test | minor | Asserts only `cf-access-client-secret` is absent from logs. | Also assert `cf-access-client-id` and `cf-access-jwt-assertion`. |
+| 2026-12-09 | Backend | `Dockerfile` | minor | `EXPOSE 8080` only; MCP listens on 8081 (informational). | Add `EXPOSE 8081` or document that EXPOSE is API-only. |

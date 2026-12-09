@@ -70,7 +70,7 @@ See `values.yaml`. Notable knobs:
 - `migrations.enabled` — default **false**; set **true** to run `node scripts/migrate.mjs up` as a `pre-install,pre-upgrade` Helm hook Job before API/worker pods start
 - `ingress.enabled` — optional Ingress for the API + Web UI Service
 - `extraEnv`, `extraEnvFrom`, `extraVolumes`, `extraVolumeMounts` — added verbatim to every workload container (api, worker, mcp, migrate Job); e.g. mount a private CA and set `NODE_EXTRA_CA_CERTS` (see `values.yaml`)
-- `api` / `worker` / `mcp` — replicas, resources, commands, probes (`/healthz` & `/readyz`), `terminationGracePeriodSeconds` (`30s` on `api`, `45s` on `worker`), `worker.metricsService.enabled`, and MCP-only knobs (`mcp.publicUrl`, `mcp.apiInternalUrl`, `mcp.allowedOrigins`, `mcp.trustProxy` / `mcp.trustedProxies`, `mcp.rateLimitPerToken` / `mcp.rateLimitWindowSec`, `mcp.networkPolicy.enabled` default **false**)
+- `api` / `worker` / `mcp` — replicas, resources, commands, probes (`/healthz` & `/readyz`), `terminationGracePeriodSeconds` (`30s` on `api`, `45s` on `worker`), `worker.metricsService.enabled`, and MCP-only knobs (`mcp.publicUrl`, `mcp.apiInternalUrl`, `mcp.allowedOrigins`, `mcp.trustProxy` / `mcp.trustedProxies`, `mcp.rateLimitPerToken` / `mcp.rateLimitWindowSec` / `mcp.rateLimitPerIp` / `mcp.rateLimitMaxBuckets`, `mcp.networkPolicy.enabled` default **false`). **`mcp.replicaCount` must be 1** — the chart `fail`s otherwise (in-memory rate limiters)
 
 Example hostnames (`sms.example.com` / `auth.example.com`) are documented as
 commented examples in `values.yaml` and `docs/deployment-auth.md`. Authentik

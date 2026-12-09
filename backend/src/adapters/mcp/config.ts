@@ -1,6 +1,14 @@
 import { z } from "zod";
-import { parseCorsAllowedOrigins, parseTrustProxy, type TrustProxyOption } from "../../config.js";
 import {
+  isProxyAddress,
+  parseCorsAllowedOrigins,
+  parseTrustProxy,
+  type TrustProxyOption,
+} from "../../config.js";
+import {
+  DEFAULT_MCP_RATE_LIMIT_IP_WINDOW_SEC,
+  DEFAULT_MCP_RATE_LIMIT_MAX_BUCKETS,
+  DEFAULT_MCP_RATE_LIMIT_PER_IP,
   DEFAULT_MCP_RATE_LIMIT_PER_TOKEN,
   DEFAULT_MCP_RATE_LIMIT_WINDOW_SEC,
 } from "./rate-limit.js";
@@ -9,6 +17,8 @@ const DEFAULT_BODY_LIMIT_BYTES = 1_048_576;
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 5_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_PORT = 8081;
+/** Max trusted hop count allowed in production (catch-all hop counts refused). */
+export const MCP_MAX_TRUST_PROXY_HOPS = 5;
 
 const urlSchema = z
   .string()
@@ -23,7 +33,8 @@ const urlSchema = z
   }, "must be an absolute http(s) URL");
 
 const mcpEnvSchema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  // Unset is handled below so production trust checks fail closed.
+  NODE_ENV: z.enum(["development", "test", "production"]).optional(),
   HOST: z.string().default("0.0.0.0"),
   PORT: z.coerce.number().int().positive().default(DEFAULT_PORT),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
@@ -36,19 +47,18 @@ const mcpEnvSchema = z.object({
   /**
    * Fastify trustProxy for request.ip before forwarding to the API.
    * Same grammar as the API TRUST_PROXY (see `parseTrustProxy`).
-   * In production, boolean `true` is refused unless MCP_TRUSTED_PROXIES is set.
+   * In production (or when NODE_ENV is unset), catch-all trust is refused.
    */
   TRUST_PROXY: z.string().optional().default("false"),
   /**
    * Explicit trusted-proxy hop count or CIDR list (e.g. Cloudflare ranges).
-   * When set, takes precedence over TRUST_PROXY. Required in production when
-   * TRUST_PROXY would otherwise resolve to boolean `true`.
+   * When set, takes precedence over TRUST_PROXY.
    */
   MCP_TRUSTED_PROXIES: z.string().optional().default(""),
   MCP_BODY_LIMIT_BYTES: z.coerce.number().int().positive().default(DEFAULT_BODY_LIMIT_BYTES),
   MCP_UPSTREAM_TIMEOUT_MS: z.coerce.number().int().positive().default(DEFAULT_UPSTREAM_TIMEOUT_MS),
   MCP_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(DEFAULT_REQUEST_TIMEOUT_MS),
-  /** Per-token MCP request limit (covers every tool call, including search_stream). */
+  /** Per-token MCP request limit after a successful PAT probe. */
   MCP_RATE_LIMIT_PER_TOKEN: z.coerce
     .number()
     .int()
@@ -59,6 +69,18 @@ const mcpEnvSchema = z.object({
     .int()
     .positive()
     .default(DEFAULT_MCP_RATE_LIMIT_WINDOW_SEC),
+  /** Pre-auth / failed-probe attempts per client IP. */
+  MCP_RATE_LIMIT_PER_IP: z.coerce.number().int().positive().default(DEFAULT_MCP_RATE_LIMIT_PER_IP),
+  MCP_RATE_LIMIT_IP_WINDOW_SEC: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(DEFAULT_MCP_RATE_LIMIT_IP_WINDOW_SEC),
+  MCP_RATE_LIMIT_MAX_BUCKETS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(DEFAULT_MCP_RATE_LIMIT_MAX_BUCKETS),
 });
 
 export type McpConfig = {
@@ -75,6 +97,9 @@ export type McpConfig = {
   requestTimeoutMs: number;
   rateLimitPerToken: number;
   rateLimitWindowSec: number;
+  rateLimitPerIp: number;
+  rateLimitIpWindowSec: number;
+  rateLimitMaxBuckets: number;
 };
 
 export function loadMcpConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
@@ -87,8 +112,11 @@ export function loadMcpConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
   }
 
   const data = parsed.data;
+  // Unset NODE_ENV → treat as production for trust-proxy fail-closed checks.
+  const nodeEnv: McpConfig["NODE_ENV"] = data.NODE_ENV ?? "production";
+
   const trustProxy = resolveMcpTrustProxy({
-    nodeEnv: data.NODE_ENV,
+    nodeEnv,
     trustProxyRaw: data.TRUST_PROXY,
     trustedProxiesRaw: data.MCP_TRUSTED_PROXIES,
   });
@@ -106,7 +134,7 @@ export function loadMcpConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
   }
 
   return {
-    NODE_ENV: data.NODE_ENV,
+    NODE_ENV: nodeEnv,
     HOST: data.HOST,
     PORT: data.PORT,
     LOG_LEVEL: data.LOG_LEVEL,
@@ -119,16 +147,19 @@ export function loadMcpConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
     requestTimeoutMs: data.MCP_REQUEST_TIMEOUT_MS,
     rateLimitPerToken: data.MCP_RATE_LIMIT_PER_TOKEN,
     rateLimitWindowSec: data.MCP_RATE_LIMIT_WINDOW_SEC,
+    rateLimitPerIp: data.MCP_RATE_LIMIT_PER_IP,
+    rateLimitIpWindowSec: data.MCP_RATE_LIMIT_IP_WINDOW_SEC,
+    rateLimitMaxBuckets: data.MCP_RATE_LIMIT_MAX_BUCKETS,
   };
 }
 
 /**
- * Resolve Fastify trustProxy for MCP (M1 / STH-93).
+ * Resolve Fastify trustProxy for MCP (M1 / STH-93 / review M2).
  *
  * - `MCP_TRUSTED_PROXIES` wins when non-empty (hop count or CIDR list).
  * - Otherwise `TRUST_PROXY` is used.
- * - Production refuses boolean `true` (every hop trusted) — require an explicit
- *   hop count or CIDR list so audit IPs cannot be forged via X-Forwarded-For.
+ * - Production (and unset NODE_ENV) refuses catch-all trust: boolean `true`,
+ *   hop counts above `MCP_MAX_TRUST_PROXY_HOPS`, and `/0` CIDRs.
  * - `TRUST_PROXY=false` keeps the socket peer as the audit IP.
  */
 export function resolveMcpTrustProxy(input: {
@@ -148,15 +179,56 @@ export function resolveMcpTrustProxy(input: {
     );
   }
 
-  if (trustProxy === true && input.nodeEnv === "production") {
-    throw new Error(
-      "Invalid MCP configuration: TRUST_PROXY=true is refused in production; " +
-        "set MCP_TRUSTED_PROXIES (or TRUST_PROXY) to a hop count or CIDR list " +
-        "(e.g. Cloudflare ranges), or set TRUST_PROXY=false to use the socket peer",
-    );
+  const enforce =
+    input.nodeEnv === "production" || input.nodeEnv === "" || input.nodeEnv === undefined;
+  if (enforce) {
+    assertSafeProductionTrustProxy(trustProxy);
   }
 
   return trustProxy;
+}
+
+export function assertSafeProductionTrustProxy(trustProxy: TrustProxyOption): void {
+  if (trustProxy === true) {
+    throw new Error(
+      "Invalid MCP configuration: TRUST_PROXY=true is refused in production; " +
+        "set MCP_TRUSTED_PROXIES (or TRUST_PROXY) to a hop count (1.." +
+        `${MCP_MAX_TRUST_PROXY_HOPS}) or a non-catch-all CIDR list ` +
+        "(e.g. Cloudflare ranges), or set TRUST_PROXY=false to use the socket peer",
+    );
+  }
+  if (typeof trustProxy === "number" && trustProxy > MCP_MAX_TRUST_PROXY_HOPS) {
+    throw new Error(
+      `Invalid MCP configuration: TRUST_PROXY hop count ${trustProxy} exceeds max ` +
+        `${MCP_MAX_TRUST_PROXY_HOPS} in production`,
+    );
+  }
+  const cidrs = Array.isArray(trustProxy)
+    ? trustProxy
+    : typeof trustProxy === "string"
+      ? [trustProxy]
+      : [];
+  for (const entry of cidrs) {
+    if (!isProxyAddress(entry)) {
+      throw new Error(
+        `Invalid MCP configuration: TRUST_PROXY entry "${entry}" is not a valid IP/CIDR`,
+      );
+    }
+    if (isCatchAllCidr(entry)) {
+      throw new Error(
+        `Invalid MCP configuration: TRUST_PROXY catch-all CIDR "${entry}" is refused in production`,
+      );
+    }
+  }
+}
+
+/** True for 0.0.0.0/0 and ::/0 (and equivalent zero-prefix forms). */
+export function isCatchAllCidr(entry: string): boolean {
+  const trimmed = entry.trim().toLowerCase();
+  if (trimmed === "0.0.0.0/0") return true;
+  if (trimmed === "::/0") return true;
+  // IPv4-mapped IPv6 catch-all is not accepted by isProxyAddress today; keep explicit.
+  return false;
 }
 
 function trimTrailingSlash(url: string): string {

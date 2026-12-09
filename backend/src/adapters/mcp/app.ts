@@ -14,9 +14,11 @@ import type { McpConfig } from "./config.js";
 import { createMcpServer } from "./create-mcp-server.js";
 import {
   createInMemoryFixedWindowRateLimiter,
+  mcpIpRateLimitBucketKey,
   mcpPatRateLimitBucketKey,
   rateLimitHeaders,
   type McpRateLimiter,
+  type RateLimitDecision,
 } from "./rate-limit.js";
 
 declare module "fastify" {
@@ -29,8 +31,10 @@ declare module "fastify" {
 export type BuildMcpAppOptions = {
   /** Override API client (tests). */
   apiClient?: GatewayApiClient;
-  /** Override per-token rate limiter (tests). */
+  /** Override per-token rate limiter (tests). Created only after a successful probe. */
   rateLimiter?: McpRateLimiter;
+  /** Override per-IP pre-auth / failed-probe limiter (tests). */
+  ipRateLimiter?: McpRateLimiter;
   /** Test-only destination that receives newline-delimited JSON log lines. */
   loggerDestination?: { write(chunk: string): void };
 };
@@ -67,7 +71,12 @@ export async function buildMcpApp(
       baseUrl: config.apiInternalUrl,
       timeoutMs: config.upstreamTimeoutMs,
     });
-  const rateLimiter = options.rateLimiter ?? createInMemoryFixedWindowRateLimiter();
+  const tokenRateLimiter =
+    options.rateLimiter ??
+    createInMemoryFixedWindowRateLimiter({ maxBuckets: config.rateLimitMaxBuckets });
+  const ipRateLimiter =
+    options.ipRateLimiter ??
+    createInMemoryFixedWindowRateLimiter({ maxBuckets: config.rateLimitMaxBuckets });
 
   app.get("/healthz", async () => ({ status: "ok" }));
   app.get("/readyz", async () => ({ status: "ready" }));
@@ -89,13 +98,14 @@ export async function buildMcpApp(
   });
 
   /**
-   * M3: Origin + bearer format (+ per-token rate limit) before body parse.
-   * Missing/malformed Authorization → 401 with WWW-Authenticate: Bearer and
-   * no body consumption. Rate limit is keyed on sha256(token), never logged.
+   * M3 + STH-108: Origin + bearer format before body parse.
+   * Missing/malformed Authorization → IP rate limit, then 401 with
+   * WWW-Authenticate: Bearer and no body consumption.
+   * Per-token buckets are NOT created here — only after a successful probe.
    */
-  app.addHook("preParsing", async (request, reply, payload) => {
-    if (request.method !== "POST" || request.routeOptions.url !== "/mcp") {
-      return payload;
+  app.addHook("onRequest", async (request, reply) => {
+    if (request.method !== "POST" || !isMcpPath(request.url)) {
+      return;
     }
 
     if (!isOriginAllowed(headerString(request.headers.origin), config.allowedOrigins)) {
@@ -112,42 +122,36 @@ export async function buildMcpApp(
 
     const parsed = parseMcpBearerAuthorization(headerString(request.headers.authorization));
     if (!parsed) {
+      const clientIp = request.ip?.trim() || "127.0.0.1";
+      const limited = consumeIpLimit(ipRateLimiter, config, clientIp);
+      if (!limited.allowed) {
+        drainRequest(request);
+        return sendRateLimited(reply, limited);
+      }
       drainRequest(request);
       return sendUnauthorized(reply);
     }
 
-    const token = parsed.authorization.slice("Bearer ".length);
-    const decision = rateLimiter.consume(
-      mcpPatRateLimitBucketKey(token),
-      config.rateLimitPerToken,
-      config.rateLimitWindowSec,
-    );
-    if (!decision.allowed) {
-      drainRequest(request);
-      const headers = rateLimitHeaders(decision);
-      for (const [key, value] of Object.entries(headers)) {
-        void reply.header(key, value);
-      }
-      return reply
-        .code(429)
-        .header("retry-after", String(decision.retryAfterSec))
-        .type("application/json")
-        .send({
-          jsonrpc: "2.0",
-          error: { code: -32000, message: "Rate limited" },
-          id: null,
-        });
-    }
-
     request.mcpAuth = parsed;
-    return payload;
   });
 
   app.post("/mcp", async (request, reply) => {
     const parsed = request.mcpAuth;
     if (!parsed) {
-      // preParsing should always set this; fail closed without probing upstream.
+      // onRequest should always set this for POSTs with a body; fail closed.
       return sendUnauthorized(reply);
+    }
+
+    // Empty / missing body with a valid PAT → 400 (not 401).
+    if (request.body === undefined || request.body === null || request.body === "") {
+      return reply
+        .code(400)
+        .type("application/json")
+        .send({
+          jsonrpc: "2.0",
+          error: { code: -32700, message: "Invalid request body" },
+          id: null,
+        });
     }
 
     const clientIp = request.ip?.trim() || "127.0.0.1";
@@ -158,6 +162,11 @@ export async function buildMcpApp(
       ...(request.raw.aborted ? { signal: AbortSignal.abort() } : {}),
     });
     if (authFailure) {
+      // Failed probe: count against the IP limiter (STH-108), never create a PAT bucket.
+      const limited = consumeIpLimit(ipRateLimiter, config, clientIp);
+      if (!limited.allowed) {
+        return sendRateLimited(reply, limited);
+      }
       if (authFailure.wwwAuthenticate) {
         void reply.header("www-authenticate", authFailure.wwwAuthenticate);
       }
@@ -169,6 +178,17 @@ export async function buildMcpApp(
           error: { code: -32000, message: authFailure.detail },
           id: null,
         });
+    }
+
+    // Successful probe: only now create/keep a per-token bucket.
+    const token = parsed.authorization.slice("Bearer ".length);
+    const tokenDecision = tokenRateLimiter.consume(
+      mcpPatRateLimitBucketKey(token),
+      config.rateLimitPerToken,
+      config.rateLimitWindowSec,
+    );
+    if (!tokenDecision.allowed) {
+      return sendRateLimited(reply, tokenDecision);
     }
 
     // Per-request tool context: forward THIS caller's Authorization only.
@@ -276,6 +296,34 @@ export async function buildMcpApp(
   return app;
 }
 
+function consumeIpLimit(
+  ipRateLimiter: McpRateLimiter,
+  config: McpConfig,
+  clientIp: string,
+): RateLimitDecision {
+  return ipRateLimiter.consume(
+    mcpIpRateLimitBucketKey(clientIp),
+    config.rateLimitPerIp,
+    config.rateLimitIpWindowSec,
+  );
+}
+
+function sendRateLimited(reply: FastifyReply, decision: RateLimitDecision) {
+  const headers = rateLimitHeaders(decision);
+  for (const [key, value] of Object.entries(headers)) {
+    void reply.header(key, value);
+  }
+  return reply
+    .code(429)
+    .header("retry-after", String(decision.retryAfterSec))
+    .type("application/json")
+    .send({
+      jsonrpc: "2.0",
+      error: { code: -32000, message: "Rate limited" },
+      id: null,
+    });
+}
+
 function sendUnauthorized(reply: FastifyReply) {
   return reply
     .code(401)
@@ -286,6 +334,11 @@ function sendUnauthorized(reply: FastifyReply) {
       error: { code: -32000, message: "Unauthorized" },
       id: null,
     });
+}
+
+function isMcpPath(url: string): boolean {
+  const path = url.split("?", 1)[0] ?? url;
+  return path === "/mcp";
 }
 
 function drainRequest(request: FastifyRequest): void {
