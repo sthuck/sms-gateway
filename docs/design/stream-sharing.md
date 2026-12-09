@@ -291,7 +291,7 @@ the next request. The grantee cannot grant anyone else.
 | Account enumeration via invites | Uniform 201; internal-only `grantee_id`; same 404 for all non-accessible ids. |
 | Invite spam / phishing text | Owner limits: 20 invites/hour, 25 pending, 10 per stream, reusing `app.rate_limit_buckets`. Invites expire in 14 days. |
 | Claiming someone else's invite | Accepted risk for v1 (Decided by Aviad 9 Dec): any signed-in user whose account email matches the invite can claim it. Claiming only makes the invite visible; access needs an explicit accept. The IdP controls who can hold an email. Verified-email claiming is deferred. |
-| Scraping a shared stream | Per-viewer limit 120 reads/min on shared-stream reads; page max 100; every page audited. |
+| Scraping a shared stream | Per-viewer limit 120 reads/min on shared-stream reads; page max 200 (the SQL clamp is 201 rows: limit + 1 for the next-page probe); every page audited. |
 | Audit | Owner-scoped `audit_log` rows: `share.invite`, `share.revoke`, `share.accept`, `share.decline`, `share.leave`, `share.read` (`actor_type` = `user` or `agent`, `actor_id` = acting user or agent client, `stream_id`, `message_count`, `ip`). No bodies or emails in `action`. Audit UI is [STH-30](https://linear.app/sthuck/issue/STH-30/audit-log-write-path-ui-and-one-click-revoke); v1 also exposes `last_read_at` per share. |
 | Logging | Never log bodies or invite emails; log share ids only. |
 | Deleted accounts | Cascades, tested with `DeleteUserData`. |
