@@ -32,7 +32,7 @@ info:
     yet implemented. `x-planned-pat: STH-NN` marks a documented `bearerAuth`
     alternative that is not live yet (session/JWT still work). Contract
     tests skip those until the named ticket lands.
-  version: 0.15.0
+  version: 0.16.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -469,10 +469,12 @@ paths:
       tags: [Streams]
       summary: List own streams plus streams shared with the caller
       description: |
-        Returns the caller's own streams first, then active shares, each
-        group in its existing order. Every item includes `shared`. Shared
-        items set `owner` (display name or email) and omit `rules_json` /
-        `ai_prompt`. Owner PATs (`bearerAuth`) are accepted (read-only).
+        Returns the caller's own streams first (created_at desc), then active
+        shares (accepted_at desc), truncated so the merged list has at most
+        `limit` items. There is no cursor. Every item includes `shared`.
+        Shared items set `owner` (display name or email) and omit
+        `rules_json` / `ai_prompt`. Owner PATs (`bearerAuth`) are accepted
+        (read-only).
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -484,7 +486,7 @@ paths:
           schema:
             type: integer
             minimum: 1
-            maximum: 100
+            maximum: 200
             default: 50
       responses:
         "200":
@@ -1633,7 +1635,7 @@ components:
         limit:
           type: integer
           minimum: 1
-          maximum: 100
+          maximum: 200
 
     CreateStreamRequest:
       type: object

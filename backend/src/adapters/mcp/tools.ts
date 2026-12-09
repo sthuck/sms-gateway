@@ -199,9 +199,9 @@ export function wrapUntrustedStreamList(response: StreamListResponse): Record<st
     ...response,
     untrusted_content_notice: UNTRUSTED_FIELD_NOTICE,
     streams: streams.map((stream) => {
-      // Fail closed: missing `shared` is treated as shared/untrusted.
-      const shared = stream.shared !== false;
-      if (!shared) {
+      // Fail closed for wrapping: only an explicit shared:false stays plain.
+      // Do not invent shared:true when the field is missing (avoid mislabeling).
+      if (stream.shared === false) {
         return stream;
       }
       const rawName = typeof stream.name === "string" ? stream.name : null;
@@ -217,15 +217,18 @@ export function wrapUntrustedStreamList(response: StreamListResponse): Record<st
             : null;
       const email = ownerRaw && typeof ownerRaw.email === "string" ? ownerRaw.email : null;
       const { name: _dropName, owner: _dropOwner, ...rest } = stream;
-      return {
+      const wrapped: Record<string, unknown> = {
         ...rest,
-        shared: true,
         untrusted_name: untrustedField(rawName),
         owner: {
           untrusted_display_name: untrustedField(displayName),
           untrusted_email: untrustedField(email),
         },
       };
+      if (stream.shared === true) {
+        wrapped.shared = true;
+      }
+      return wrapped;
     }),
   };
 }

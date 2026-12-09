@@ -423,6 +423,38 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
     expectAuthProblem(userApi, "/v1/streams", "get", res, 401);
   });
 
+  it("STH-106: GET /v1/streams limit 199/200 ok, 201 is 400 not 5xx", async () => {
+    for (const limit of [199, 200]) {
+      const ok = await app.inject({
+        method: "GET",
+        url: `/v1/streams?limit=${limit}`,
+        cookies: { sms_session: aliceSession },
+      });
+      expect(ok.statusCode, `limit=${limit}`).toBe(200);
+      const body = expectOpenApiResponse(userApi, "/v1/streams", "get", ok, {
+        status: 200,
+        contentType: "application/json",
+      }) as { streams: unknown[]; limit: number };
+      expect(body.limit).toBe(limit);
+      expect(Array.isArray(body.streams)).toBe(true);
+      expect(body.streams.length).toBeLessThanOrEqual(limit);
+    }
+
+    const over = await app.inject({
+      method: "GET",
+      url: "/v1/streams?limit=201",
+      cookies: { sms_session: aliceSession },
+    });
+    expect(over.statusCode).toBe(400);
+    expect(over.statusCode).toBeLessThan(500);
+    const problem = expectAuthProblem(userApi, "/v1/streams", "get", over, 400) as {
+      code: string;
+      errors?: Array<{ path?: string }>;
+    };
+    expect(problem.code).toBe("invalid_request");
+    expect(problem.errors?.some((e) => e.path === "limit")).toBe(true);
+  });
+
   it("POST /v1/streams:preview matches OpenAPI and rejects bad rules", async () => {
     const deviceId = (
       await admin.query<{ id: string }>(

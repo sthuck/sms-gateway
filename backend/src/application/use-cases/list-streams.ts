@@ -11,7 +11,7 @@ export type ListStreamsDeps = {
 };
 
 export const DEFAULT_STREAM_LIST_LIMIT = 50;
-export const MAX_STREAM_LIST_LIMIT = 100;
+export const MAX_STREAM_LIST_LIMIT = 200;
 
 /** Owned stream in the merged list (includes rules / AI prompt). */
 export type OwnedListedStream = Stream & { shared: false };
@@ -61,16 +61,26 @@ export class ListStreams {
         "invalid_request",
         400,
         `limit must be an integer between 1 and ${MAX_STREAM_LIST_LIMIT}`,
+        {
+          errors: [
+            {
+              path: "limit",
+              message: `must be an integer between 1 and ${MAX_STREAM_LIST_LIMIT}`,
+            },
+          ],
+        },
       );
     }
     try {
+      // Cap each query at `limit`, then trim the own-first merge so the response
+      // never exceeds `limit` and shared rows are never loaded unbounded (STH-106).
       const [owned, shared] = await Promise.all([
         this.deps.streams.list(input.ownerId, limit),
-        this.deps.shares.listSharedStreams(input.ownerId),
+        this.deps.shares.listSharedStreams(input.ownerId, limit),
       ]);
       const ownedItems: OwnedListedStream[] = owned.map((s) => ({ ...s, shared: false }));
       const sharedItems = shared.map(toSharedListed);
-      return [...ownedItems, ...sharedItems];
+      return [...ownedItems, ...sharedItems].slice(0, limit);
     } catch (err) {
       if (isInfrastructureError(err) || err instanceof InfrastructureError) throw err;
       if (err instanceof StreamError) throw err;
