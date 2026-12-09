@@ -48,6 +48,7 @@ describe("Shared with me", () => {
           id: "old1",
           stream_id: "s4",
           stream_name: "Old invite",
+          status: "expired",
           expires_at: "2020-01-01T00:00:00.000Z",
         }),
       ],
@@ -178,29 +179,22 @@ describe("Shared with me", () => {
     expect(screen.getByText("Parent's bank")).toBeInTheDocument();
   });
 
-  it("moves an invite to expired while the page is open", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+  it("trusts the server's status: a pending invite is not turned into expired from expires_at", async () => {
     state.incoming = [
       makeIncomingShare({
-        id: "soon",
-        stream_name: "Almost expired",
-        expires_at: new Date(Date.now() + 10_000).toISOString(),
+        id: "odd",
+        stream_name: "Past date, still pending",
+        expires_at: "2020-01-01T00:00:00.000Z",
       }),
     ];
     renderApp("/shared");
+
     const pending = await screen.findByRole("region", { name: "Pending invites" });
-    expect(within(pending).getByText("Almost expired")).toBeInTheDocument();
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(31_000);
-    });
-
-    expect(await screen.findByRole("region", { name: "Expired invites" })).toHaveTextContent(
-      "Almost expired",
-    );
+    expect(within(pending).getByText("Past date, still pending")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Expired invites" })).not.toBeInTheDocument();
     expect(
-      within(screen.getByRole("region", { name: "Pending invites" })).queryByText("Almost expired"),
-    ).not.toBeInTheDocument();
+      await screen.findByRole("link", { name: "Shared with me (1 pending invite)" }),
+    ).toBeInTheDocument();
   });
 
   it("shows an inline error, keeps the nav and hides the badge when the list cannot load", async () => {

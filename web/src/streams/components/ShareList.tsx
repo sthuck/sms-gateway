@@ -1,11 +1,9 @@
 import type { StreamShare } from "../../api/types";
-import { useNow } from "../use-now";
 import { ShareRow } from "./ShareRow";
 
 type Props = { shares: StreamShare[]; streamName: string };
 
 export function ShareList({ shares, streamName }: Props) {
-  const now = useNow();
   if (shares.length === 0) return <p className="hint">Not shared with anyone yet.</p>;
   return (
     <table className="data-table share-table">
@@ -22,7 +20,7 @@ export function ShareList({ shares, streamName }: Props) {
       </thead>
       <tbody>
         {shares.map((share) => (
-          <ShareRow key={share.id} share={share} streamName={streamName} now={now} />
+          <ShareRow key={share.id} share={share} streamName={streamName} />
         ))}
       </tbody>
     </table>
