@@ -32,7 +32,7 @@ info:
     yet implemented. `x-planned-pat: STH-NN` marks a documented `bearerAuth`
     alternative that is not live yet (session/JWT still work). Contract
     tests skip those until the named ticket lands.
-  version: 0.16.0
+  version: 0.17.0
   license:
     name: Proprietary
     identifier: LicenseRef-Proprietary
@@ -977,13 +977,16 @@ paths:
         (uniform `201`) so invites cannot be used as an account-enumeration
         oracle. The 201 body is built from the request only (lowercased email,
         `pending`, computed timestamps) and **omits `id`** so a fresh create
-        cannot be distinguished from a duplicate live share. Self-invite is
-        rejected (`400`). Caps: 10 shares per stream (pending + active), 25
-        pending per owner, 20 invites/hour. The per-stream, pending-owner, and
-        hourly caps also apply to duplicate (same-email) invite attempts, so a
-        duplicate can receive `429` when a cap is already exhausted. Session or
-        OIDC JWT only (CSRF on this write); PATs receive `403`. Audit:
-        `share.invite`. No outbound email is sent in v1.
+        cannot be distinguished from a duplicate live share. Invalid email and
+        self-invite are rejected with `400 invalid_request` and
+        `errors: [{ path: "email", message }]`. Caps (each `429` with a
+        distinct `code`): 10 shares per stream → `share_limit_per_stream`;
+        25 pending per owner → `share_limit_pending_owner`; 20 invites/hour →
+        `invite_rate_limited` (includes `Retry-After`). The three caps also
+        apply to duplicate (same-email) invite attempts, so a duplicate can
+        receive `429` when a cap is already exhausted. Session or OIDC JWT
+        only (CSRF on this write); PATs receive `403`. Audit: `share.invite`
+        in the same transaction as the insert. No outbound email is sent in v1.
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -1369,6 +1372,17 @@ components:
         `GET /v1/streams/{id}/messages` (including actively shared streams).
         Share management and invite accept/decline/leave are not allowed.
         Unknown/revoked/expired/malformed → same `401`.
+
+  headers:
+    Retry-After:
+      description: |
+        Seconds the client should wait before retrying. Present on
+        `invite_rate_limited` (hourly invite budget). Per-stream and
+        pending-owner cap `429`s do not include this header.
+      schema:
+        type: integer
+        minimum: 1
+        examples: [42]
 
   schemas:
     Me:
@@ -2096,6 +2110,9 @@ components:
             - not_found
             - search_not_supported_for_shared_stream
             - rate_limited
+            - share_limit_per_stream
+            - share_limit_pending_owner
+            - invite_rate_limited
             - internal_error
             - service_unavailable
         retryable:
@@ -2103,9 +2120,10 @@ components:
         errors:
           type: array
           description: |
-            Field-pathed validation errors. Present (and non-empty) only on some
-            `400 invalid_request` responses, such as stream create/update/preview
-            (for example `rules_json[0].rules[1].pattern`). Omitted otherwise.
+            Field-pathed validation errors. Present (and non-empty) on some
+            `400 invalid_request` responses: stream create/update/preview
+            (for example `rules_json[0].rules[1].pattern`), and share invite
+            invalid/self email (`path: email`). Omitted otherwise.
           items:
             $ref: "#/components/schemas/ProblemFieldError"
 
@@ -2185,6 +2203,17 @@ components:
                 errors:
                   - path: rules
                     message: must not be empty
+            inviteEmail:
+              value:
+                type: https://sms-gateway.example/problems/invalid_request
+                title: Invalid request
+                status: 400
+                detail: Invalid invite email
+                code: invalid_request
+                retryable: false
+                errors:
+                  - path: email
+                    message: Invalid invite email
     NotFound:
       description: |
         Resource not found for this principal. Stream and share routes use a
@@ -2229,10 +2258,15 @@ components:
                 retryable: false
     RateLimited:
       description: |
-        Invite or shared-read rate limit exceeded. For
-        `POST /v1/streams/{id}/shares`, the per-stream, pending-owner, and hourly
-        caps also apply to duplicate (same-email) invites, so a duplicate can
-        receive `429`.
+        Invite or shared-read rate/cap exceeded. For
+        `POST /v1/streams/{id}/shares`, the per-stream (`share_limit_per_stream`),
+        pending-owner (`share_limit_pending_owner`), and hourly
+        (`invite_rate_limited`) caps also apply to duplicate (same-email)
+        invites, so a duplicate can receive `429`. Hourly invite denials include
+        `Retry-After`.
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/Retry-After"
       content:
         application/problem+json:
           schema:
@@ -2240,11 +2274,27 @@ components:
           examples:
             invite_rate:
               value:
-                type: https://sms-gateway.example/problems/rate_limited
-                title: Rate limited
+                type: https://sms-gateway.example/problems/invite_rate_limited
+                title: Invite rate limit exceeded
                 status: 429
                 detail: Invite rate limit exceeded
-                code: rate_limited
+                code: invite_rate_limited
+                retryable: true
+            share_per_stream:
+              value:
+                type: https://sms-gateway.example/problems/share_limit_per_stream
+                title: Share per-stream limit exceeded
+                status: 429
+                detail: Share limit for this stream exceeded
+                code: share_limit_per_stream
+                retryable: true
+            share_pending_owner:
+              value:
+                type: https://sms-gateway.example/problems/share_limit_pending_owner
+                title: Pending invite limit exceeded
+                status: 429
+                detail: Pending invite limit exceeded
+                code: share_limit_pending_owner
                 retryable: true
     AuthMisconfigured:
       description: OIDC env not configured

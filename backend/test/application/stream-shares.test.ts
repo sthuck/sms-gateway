@@ -9,9 +9,12 @@ import {
 } from "../../src/application/use-cases/index.js";
 import type { RateLimitDecision } from "../../src/domain/device/types.js";
 import { InfrastructureError } from "../../src/domain/errors.js";
-import { ShareError } from "../../src/domain/share/index.js";
 import type { AuditRepository } from "../../src/ports/outbound/audit-repository.js";
 import type { ShareInviteRateLimiter } from "../../src/ports/outbound/share-invite-rate-limiter.js";
+import {
+  MAX_PENDING_SHARES_PER_OWNER,
+  MAX_SHARES_PER_STREAM,
+} from "../../src/domain/share/index.js";
 import { MemoryShareRepository, MemoryUserRepository } from "./fakes/memory-ports.js";
 
 const OWNER = "00000000-0000-4000-8000-0000000000aa";
@@ -45,10 +48,17 @@ class MemoryAudit implements AuditRepository {
 class MemoryInviteLimiter implements ShareInviteRateLimiter {
   allowed = true;
   calls = 0;
+  retryAfterSec = 60;
   async checkInviteAllowed(_ownerId: string): Promise<RateLimitDecision> {
     this.calls += 1;
     if (!this.allowed) {
-      return { allowed: false, limit: 20, remaining: 0, resetSec: 60, retryAfterSec: 60 };
+      return {
+        allowed: false,
+        limit: 20,
+        remaining: 0,
+        resetSec: this.retryAfterSec,
+        retryAfterSec: this.retryAfterSec,
+      };
     }
     return { allowed: true, limit: 20, remaining: 19, resetSec: 3600, retryAfterSec: 0 };
   }
@@ -90,7 +100,7 @@ function stack() {
     users,
     audit,
     rateLimiter,
-    invite: new InviteStreamShare({ shares, users, audit, rateLimiter }),
+    invite: new InviteStreamShare({ shares, users, rateLimiter }),
     list: new ListStreamShares({ shares }),
     revoke: new RevokeStreamShare({ shares, audit }),
     listIncoming: new ListIncomingShares({ shares }),
@@ -128,7 +138,8 @@ describe("stream share owner use cases (STH-70)", () => {
       ended_at: null,
       last_read_at: null,
     });
-    expect(s.audit.rows.map((r) => r.action)).toEqual(["share.invite", "share.invite"]);
+    expect(s.shares.inviteAudits.map((r) => r.action)).toEqual(["share.invite", "share.invite"]);
+    expect(s.shares.inviteAudits.every((r) => r.ownerId === OWNER)).toBe(true);
 
     const listed = await s.list.execute({ ownerId: OWNER, streamId: STREAM });
     expect(listed).toHaveLength(2);
@@ -138,11 +149,23 @@ describe("stream share owner use cases (STH-70)", () => {
     expect(brand?.granteeId).toBeNull();
   });
 
-  it("rejects self-invite and returns not_found for foreign stream", async () => {
+  it("rejects invalid email and self-invite with errors[{path:email}] (STH-102)", async () => {
     const s = stack();
     await expect(
+      s.invite.execute({ ownerId: OWNER, streamId: STREAM, email: "not-an-email" }),
+    ).rejects.toMatchObject({
+      code: "invalid_request",
+      status: 400,
+      errors: [{ path: "email", message: "Invalid invite email" }],
+    });
+
+    await expect(
       s.invite.execute({ ownerId: OWNER, streamId: STREAM, email: "Alice@Example.com" }),
-    ).rejects.toMatchObject({ code: "invalid_request", status: 400 });
+    ).rejects.toMatchObject({
+      code: "invalid_request",
+      status: 400,
+      errors: [{ path: "email", message: "Cannot share a stream with yourself" }],
+    });
 
     await expect(
       s.invite.execute({
@@ -169,32 +192,106 @@ describe("stream share owner use cases (STH-70)", () => {
       now,
     });
     expect(second).toEqual(first);
-    expect(s.audit.rows).toHaveLength(1);
+    expect(s.shares.inviteAudits).toHaveLength(1);
     const listed = await s.list.execute({ ownerId: OWNER, streamId: STREAM });
     expect(listed).toHaveLength(1);
   });
 
-  it("enforces invite rate limit and share caps with ShareError 429", async () => {
+  it("rolls back the invite when share.invite audit write fails (STH-102 N3)", async () => {
     const s = stack();
-    s.rateLimiter.allowed = false;
+    s.shares.faultInviteAudit = true;
     await expect(
-      s.invite.execute({ ownerId: OWNER, streamId: STREAM, email: "x@example.com" }),
-    ).rejects.toMatchObject({ code: "rate_limited", status: 429 });
+      s.invite.execute({ ownerId: OWNER, streamId: STREAM, email: "rollback@example.com" }),
+    ).rejects.toBeInstanceOf(InfrastructureError);
+    expect(s.shares.inviteAudits).toHaveLength(0);
+    const listed = await s.list.execute({ ownerId: OWNER, streamId: STREAM });
+    expect(listed).toHaveLength(0);
+  });
 
-    s.rateLimiter.allowed = true;
-    for (let i = 0; i < 10; i += 1) {
-      await s.invite.execute({
-        ownerId: OWNER,
-        streamId: STREAM,
-        email: `cap${i}@example.com`,
-      });
+  it("enforces per-stream cap at max-1/max/max+1 with distinct code (STH-102)", async () => {
+    const s = stack();
+    expect(MAX_SHARES_PER_STREAM).toBe(10);
+    for (let i = 0; i < MAX_SHARES_PER_STREAM - 1; i += 1) {
+      await expect(
+        s.invite.execute({
+          ownerId: OWNER,
+          streamId: STREAM,
+          email: `cap-m1-${i}@example.com`,
+        }),
+      ).resolves.toMatchObject({ status: "pending" });
     }
     await expect(
-      s.invite.execute({ ownerId: OWNER, streamId: STREAM, email: "overflow@example.com" }),
-    ).rejects.toBeInstanceOf(ShareError);
+      s.invite.execute({
+        ownerId: OWNER,
+        streamId: STREAM,
+        email: "cap-max@example.com",
+      }),
+    ).resolves.toMatchObject({ status: "pending" });
     await expect(
-      s.invite.execute({ ownerId: OWNER, streamId: STREAM, email: "overflow@example.com" }),
-    ).rejects.toMatchObject({ code: "rate_limited", status: 429 });
+      s.invite.execute({ ownerId: OWNER, streamId: STREAM, email: "cap-overflow@example.com" }),
+    ).rejects.toMatchObject({
+      code: "share_limit_per_stream",
+      status: 429,
+      message: "Share limit for this stream exceeded",
+    });
+  });
+
+  it("enforces pending-owner cap at max-1/max/max+1 with distinct code (STH-102)", async () => {
+    const s = stack();
+    expect(MAX_PENDING_SHARES_PER_OWNER).toBe(25);
+    // Spread across streams so the per-stream cap of 10 never fires first.
+    const streamIds = [STREAM];
+    for (let i = 1; i < 3; i += 1) {
+      const streamId = `20000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+      s.shares.seedStreamMeta(streamId, {
+        name: `Pending ${i}`,
+        ownerDisplayName: "Alice",
+        ownerEmail: "alice@example.com",
+      });
+      streamIds.push(streamId);
+    }
+
+    for (let i = 0; i < MAX_PENDING_SHARES_PER_OWNER - 1; i += 1) {
+      await expect(
+        s.invite.execute({
+          ownerId: OWNER,
+          streamId: streamIds[Math.floor(i / 10)]!,
+          email: `pending-m1-${i}@example.com`,
+        }),
+      ).resolves.toMatchObject({ status: "pending" });
+    }
+    await expect(
+      s.invite.execute({
+        ownerId: OWNER,
+        streamId: streamIds[2]!,
+        email: "pending-max@example.com",
+      }),
+    ).resolves.toMatchObject({ status: "pending" });
+    await expect(
+      s.invite.execute({
+        ownerId: OWNER,
+        streamId: streamIds[2]!,
+        email: "pending-overflow@example.com",
+      }),
+    ).rejects.toMatchObject({
+      code: "share_limit_pending_owner",
+      status: 429,
+      message: "Pending invite limit exceeded",
+    });
+  });
+
+  it("enforces hourly invite rate with invite_rate_limited + retryAfterSec (STH-102)", async () => {
+    const s = stack();
+    s.rateLimiter.allowed = false;
+    s.rateLimiter.retryAfterSec = 42;
+    await expect(
+      s.invite.execute({ ownerId: OWNER, streamId: STREAM, email: "x@example.com" }),
+    ).rejects.toMatchObject({
+      code: "invite_rate_limited",
+      status: 429,
+      retryAfterSec: 42,
+      message: "Invite rate limit exceeded",
+    });
   });
 
   it("revokes idempotently and audits only the first revoke", async () => {

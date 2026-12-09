@@ -162,7 +162,7 @@ export class PgStreamRepository implements StreamRepository {
           `SELECT id, owner_id, name, mode, rules_json, ai_prompt, version,
                   backfill_status, created_at, updated_at
            FROM streams
-           ORDER BY created_at DESC
+           ORDER BY created_at DESC, id DESC
            LIMIT $1`,
           [limit],
         );
@@ -178,7 +178,7 @@ export class PgStreamRepository implements StreamRepository {
           `SELECT id, owner_id, name, mode, rules_json, ai_prompt, version,
                   backfill_status, created_at, updated_at
            FROM streams
-           ORDER BY created_at DESC`,
+           ORDER BY created_at DESC, id DESC`,
         );
         return rows.map(mapRow);
       }),

@@ -165,6 +165,73 @@ describe("shared stream list/get/messages use cases (STH-73)", () => {
     expect(onlyOwn.every((s) => s.shared === false)).toBe(true);
   });
 
+  it("STH-106/STH-102: merge 150 own + 100 shared at limit 200 and 100 (own-first, id tiebreak)", async () => {
+    const streams = new MemoryStreamRepository();
+    const shares = new MemoryShareRepository();
+    const list = new ListStreams({ streams, shares });
+
+    const sameCreatedAt = new Date("2026-06-01T00:00:00.000Z");
+    const ownIds: string[] = [];
+    for (let i = 0; i < 150; i += 1) {
+      const created = await streams.insert({
+        ownerId: GRANTEE,
+        name: `Own ${i}`,
+        mode: "rules",
+        rulesJson: [],
+        aiPrompt: null,
+      });
+      created.createdAt = sameCreatedAt;
+      ownIds.push(created.id);
+    }
+    // Stable id DESC among equal created_at (matches Postgres ORDER BY created_at DESC, id DESC).
+    const ownSorted = [...ownIds].sort((a, b) => (b < a ? -1 : b > a ? 1 : 0));
+
+    const sharedIds: string[] = [];
+    for (let i = 0; i < 100; i += 1) {
+      const streamId = `30000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+      const acceptedAt = new Date(Date.UTC(2026, 0, 1) + i * 60_000);
+      shares.seedStreamMeta(streamId, {
+        name: `Shared ${i}`,
+        ownerDisplayName: "Alice",
+        ownerEmail: "alice@example.com",
+        mode: "rules",
+        version: 1,
+        backfillStatus: "completed",
+        createdAt: acceptedAt,
+        updatedAt: acceptedAt,
+      });
+      const inserted = await shares.insert({
+        ownerId: OWNER,
+        streamId,
+        inviteeEmail: "kid@example.com",
+        granteeId: GRANTEE,
+      });
+      expect(inserted?.outcome).toBe("created");
+      if (inserted?.outcome === "created") {
+        inserted.share.status = "active";
+        inserted.share.acceptedAt = acceptedAt;
+      }
+      sharedIds.push(streamId);
+    }
+    // acceptedAt increases with i → newest first is reverse insertion order.
+    const sharedByAcceptedDesc = [...sharedIds].reverse();
+
+    const at200 = await list.execute({ ownerId: GRANTEE, limit: 200 });
+    expect(at200).toHaveLength(200);
+    expect(at200.slice(0, 150).every((s) => s.shared === false)).toBe(true);
+    expect(at200.slice(150).every((s) => s.shared === true)).toBe(true);
+    expect(at200.slice(0, 150).map((s) => s.id)).toEqual(ownSorted);
+    expect(at200.slice(150).map((s) => s.id)).toEqual(sharedByAcceptedDesc.slice(0, 50));
+
+    const at100 = await list.execute({ ownerId: GRANTEE, limit: 100 });
+    expect(at100).toHaveLength(100);
+    expect(at100.every((s) => s.shared === false)).toBe(true);
+    expect(at100.map((s) => s.id)).toEqual(ownSorted.slice(0, 100));
+    // Tiebreak stability: re-list yields the same ids in the same order.
+    const at100Again = await list.execute({ ownerId: GRANTEE, limit: 100 });
+    expect(at100Again.map((s) => s.id)).toEqual(at100.map((s) => s.id));
+  });
+
   it("reads shared messages with owner DEK context and rate-limits", async () => {
     const streams = new MemoryStreamRepository();
     const shares = new MemoryShareRepository();

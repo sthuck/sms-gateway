@@ -420,7 +420,7 @@ describe.skipIf(!migratorOk)("stream shares owner API (STH-70)", () => {
       payload: { email: "cap-overflow@example.com" },
     });
     expectAuthProblem(userApi, "/v1/streams/{id}/shares", "post", overflowUnknown, 429);
-    expect((overflowUnknown.json() as { code: string }).code).toBe("rate_limited");
+    expect((overflowUnknown.json() as { code: string }).code).toBe("share_limit_per_stream");
 
     const overflowAlias = await app.inject({
       method: "POST",
@@ -430,7 +430,7 @@ describe.skipIf(!migratorOk)("stream shares owner API (STH-70)", () => {
     });
     // Same status as unknown — caps run before any account/dedupe branch.
     expect(overflowAlias.statusCode).toBe(overflowUnknown.statusCode);
-    expect((overflowAlias.json() as { code: string }).code).toBe("rate_limited");
+    expect((overflowAlias.json() as { code: string }).code).toBe("share_limit_per_stream");
 
     // Seed bob's current email as an alias of the active grantee.
     await admin.query(`UPDATE users SET email = $1 WHERE id = $2`, [
@@ -444,7 +444,7 @@ describe.skipIf(!migratorOk)("stream shares owner API (STH-70)", () => {
       payload: { email: "bob-alias-at-cap@example.com" },
     });
     expect(overflowAliasKnown.statusCode).toBe(overflowUnknown.statusCode);
-    expect((overflowAliasKnown.json() as { code: string }).code).toBe("rate_limited");
+    expect((overflowAliasKnown.json() as { code: string }).code).toBe("share_limit_per_stream");
   });
 
   it("enforces 25 pending-per-owner and 20 invites/hour with 429", async () => {
@@ -485,6 +485,9 @@ describe.skipIf(!migratorOk)("stream shares owner API (STH-70)", () => {
       payload: { email: "pending-overflow@example.com" },
     });
     expectAuthProblem(userApi, "/v1/streams/{id}/shares", "post", pendingOverflow, 429);
+    expect((pendingOverflow.json() as { code: string; detail?: string }).code).toBe(
+      "share_limit_pending_owner",
+    );
     expect((pendingOverflow.json() as { detail?: string }).detail).toMatch(/pending/i);
 
     // Hourly: clear pending so caps do not mask the rate limiter, reset bucket, burn 20.
@@ -530,7 +533,46 @@ describe.skipIf(!migratorOk)("stream shares owner API (STH-70)", () => {
       payload: { email: "hourly-overflow@example.com" },
     });
     expectAuthProblem(userApi, "/v1/streams/{id}/shares", "post", hourlyOverflow, 429);
+    expect((hourlyOverflow.json() as { code: string; detail?: string }).code).toBe(
+      "invite_rate_limited",
+    );
     expect((hourlyOverflow.json() as { detail?: string }).detail).toMatch(/invite rate/i);
+    const retryAfter = hourlyOverflow.headers["retry-after"];
+    expect(retryAfter).toBeDefined();
+    expect(Number(retryAfter)).toBeGreaterThan(0);
+  });
+
+  it("POST invite 400 for invalid email and self-invite includes errors[{path:email}] (STH-102)", async () => {
+    const headers = await sessionHeaders();
+    // Validation runs after the hourly check; clear the bucket so a prior
+    // 20/hour burn in this file cannot turn these into 429s.
+    await admin.query(`DELETE FROM app.rate_limit_buckets WHERE bucket_key = $1`, [
+      `share_invite:${aliceId}`,
+    ]);
+
+    const badEmail = await app.inject({
+      method: "POST",
+      url: `/v1/streams/${streamId}/shares`,
+      headers,
+      payload: { email: "not-an-email" },
+    });
+    expectAuthProblem(userApi, "/v1/streams/{id}/shares", "post", badEmail, 400);
+    expect(badEmail.json()).toMatchObject({
+      code: "invalid_request",
+      errors: [{ path: "email", message: "Invalid invite email" }],
+    });
+
+    const selfInvite = await app.inject({
+      method: "POST",
+      url: `/v1/streams/${streamId}/shares`,
+      headers,
+      payload: { email: "Alice-Shares@Example.com" },
+    });
+    expectAuthProblem(userApi, "/v1/streams/{id}/shares", "post", selfInvite, 400);
+    expect(selfInvite.json()).toMatchObject({
+      code: "invalid_request",
+      errors: [{ path: "email", message: "Cannot share a stream with yourself" }],
+    });
   });
 
   it("DELETE with another owner's share id is 404 and leaves their share untouched", async () => {

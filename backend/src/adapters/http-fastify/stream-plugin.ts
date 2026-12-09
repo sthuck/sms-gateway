@@ -87,7 +87,7 @@ export function mapShareError(
   }
   const instance = request.url.split("?")[0] ?? request.url;
   const headers: Record<string, string | number> = {};
-  if (err.code === "rate_limited" && err.retryAfterSec !== undefined) {
+  if (err.retryAfterSec !== undefined) {
     headers["Retry-After"] = err.retryAfterSec;
   }
   const problem = buildProblem(err.code as ProblemCode, err.status, err.message, {
@@ -100,8 +100,9 @@ export function mapShareError(
       void reply.header(key, value);
     }
   }
+  const body = err.errors && err.errors.length > 0 ? { ...problem, errors: err.errors } : problem;
   return reply
     .status(err.status)
     .header("content-type", "application/problem+json; charset=utf-8")
-    .send(problem);
+    .send(body);
 }

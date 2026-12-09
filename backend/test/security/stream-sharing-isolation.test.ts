@@ -1067,7 +1067,7 @@ describe.skipIf(!migratorOk)("stream sharing tenant-isolation (STH-74)", () => {
         payload: { email: "cap-g-overflow@example.com" },
       });
       expect(overflow.statusCode).toBe(429);
-      expect((overflow.json() as { code: string }).code).toBe("rate_limited");
+      expect((overflow.json() as { code: string }).code).toBe("share_limit_per_stream");
       expect(overflow.statusCode).not.toBe(500);
 
       // Pending-per-owner: seed 25 pending via SQL, then one HTTP invite → 429.
@@ -1111,6 +1111,9 @@ describe.skipIf(!migratorOk)("stream sharing tenant-isolation (STH-74)", () => {
         payload: { email: "pending-overflow-sth74@example.com" },
       });
       expect(pendingOverflow.statusCode).toBe(429);
+      expect((pendingOverflow.json() as { code: string; detail?: string }).code).toBe(
+        "share_limit_pending_owner",
+      );
       expect((pendingOverflow.json() as { detail?: string }).detail).toMatch(/pending/i);
 
       // Hourly: clear pending, burn 20 invites, 21st → 429.
@@ -1152,7 +1155,13 @@ describe.skipIf(!migratorOk)("stream sharing tenant-isolation (STH-74)", () => {
         payload: { email: "hourly-overflow-sth74@example.com" },
       });
       expect(hourlyOverflow.statusCode).toBe(429);
+      expect((hourlyOverflow.json() as { code: string; detail?: string }).code).toBe(
+        "invite_rate_limited",
+      );
       expect((hourlyOverflow.json() as { detail?: string }).detail).toMatch(/invite rate/i);
+      const retryAfter = hourlyOverflow.headers["retry-after"];
+      expect(retryAfter).toBeDefined();
+      expect(Number(retryAfter)).toBeGreaterThan(0);
     });
   });
 
