@@ -1,7 +1,13 @@
 import { useState } from "react";
 import { useFetcher } from "react-router-dom";
 import type { StreamMessageList } from "../api/types";
-import { nextCursorOf, startPages, syncPages, visibleMessages } from "./accumulate-pages";
+import {
+  markRequested,
+  nextCursorOf,
+  startPages,
+  syncPages,
+  visibleMessages,
+} from "./accumulate-pages";
 import type { FetchOutcome } from "./loaders";
 
 /** First loader page plus "load more" pages fetched through a fetcher against the resource route. */
@@ -17,6 +23,7 @@ export function useStreamMessages(streamId: string, firstPage: StreamMessageList
   const nextCursor = nextCursorOf(synced, firstPage);
   const loadMore = () => {
     if (!nextCursor || fetcher.state !== "idle") return;
+    setLoaded(markRequested(synced));
     const params = new URLSearchParams({ cursor: nextCursor });
     fetcher.load(`/streams/${encodeURIComponent(streamId)}/messages?${params.toString()}`);
   };

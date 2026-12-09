@@ -9,10 +9,12 @@ export type LoadedPages = {
   pages: StreamMessageList[];
   /** The last fetcher result already taken into account (appended or deliberately dropped). */
   consumed: StreamMessageList | null;
+  /** The loader page the latest "load more" request was issued against. */
+  requestedBase: StreamMessageList | null;
 };
 
 export function startPages(base: StreamMessageList): LoadedPages {
-  return { base, pages: [], consumed: null };
+  return { base, pages: [], consumed: null, requestedBase: null };
 }
 
 export function visibleMessages(state: LoadedPages, base: StreamMessageList): StreamMessage[] {
@@ -49,6 +51,11 @@ function keepsContinuity(previous: StreamMessageList, next: StreamMessageList): 
   return isNotNewer(newOldest, oldNewest);
 }
 
+/** Tag a "load more" request with the loader page it continues from. */
+export function markRequested(state: LoadedPages): LoadedPages {
+  return { ...state, requestedBase: state.base };
+}
+
 /** Bring state in line with the current loader page and the latest fetcher result. */
 export function syncPages(
   state: LoadedPages,
@@ -57,10 +64,17 @@ export function syncPages(
 ): LoadedPages {
   let current = state;
   if (current.base !== base) {
-    current = { base, pages: carryPages(current, base), consumed: current.consumed };
+    current = { ...current, base, pages: carryPages(current, base) };
   }
   if (fetched && fetched !== current.consumed) {
-    current = { ...current, pages: [...current.pages, fetched], consumed: fetched };
+    // A result requested against an older loader page continues a cursor chain that no longer
+    // matches the list, so it is consumed without being appended.
+    const fresh = current.requestedBase === current.base;
+    current = {
+      ...current,
+      pages: fresh ? [...current.pages, fetched] : current.pages,
+      consumed: fetched,
+    };
   }
   return current;
 }

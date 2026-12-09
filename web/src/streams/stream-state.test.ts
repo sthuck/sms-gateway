@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { makeMessagePage, makeStream } from "../test/streams-fixtures";
-import { nextCursorOf, startPages, syncPages, visibleMessages } from "./accumulate-pages";
+import {
+  markRequested,
+  nextCursorOf,
+  startPages,
+  syncPages,
+  visibleMessages,
+} from "./accumulate-pages";
 import { isBackfillActive, pickFresherStream } from "./backfill";
 import { toDraftRules } from "./rules";
 import {
@@ -85,6 +91,8 @@ function page(ids: string[], next: string | null, at = "2026-12-02T10:00:00.000Z
   };
 }
 
+const requested = (base: ReturnType<typeof page>) => markRequested(startPages(base));
+
 const ids = (state: ReturnType<typeof startPages>, base: ReturnType<typeof page>) =>
   visibleMessages(state, base).map((m) => m.id);
 
@@ -92,7 +100,7 @@ describe("loaded message pages", () => {
   it("derives the list from the loader page plus fetched pages and tracks the cursor", () => {
     const first = page(["a", "b"], "c1", "2026-12-02T10:00:00.000Z");
     const second = page(["c"], null, "2026-12-02T09:00:00.000Z");
-    const state = syncPages(startPages(first), first, second);
+    const state = syncPages(requested(first), first, second);
     expect(ids(state, first)).toEqual(["a", "b", "c"]);
     expect(nextCursorOf(state, first)).toBeNull();
     expect(syncPages(state, first, second)).toBe(state);
@@ -101,14 +109,14 @@ describe("loaded message pages", () => {
 
   it("skips duplicate ids across pages", () => {
     const first = page(["a", "b"], "c1");
-    const state = syncPages(startPages(first), first, page(["b", "c"], null));
+    const state = syncPages(requested(first), first, page(["b", "c"], null));
     expect(ids(state, first)).toEqual(["a", "b", "c"]);
   });
 
   it("keeps loaded pages when a refresh still reaches the previous first message", () => {
     const first = page(["a", "b"], "c1", "2026-12-02T10:00:00.000Z");
     const second = page(["c", "d"], "c2", "2026-12-02T09:00:00.000Z");
-    const loaded = syncPages(startPages(first), first, second);
+    const loaded = syncPages(requested(first), first, second);
 
     const refreshed = page(["new", "a"], "c1b", "2026-12-02T10:00:01.000Z");
     const state = syncPages(loaded, refreshed, second);
@@ -124,7 +132,7 @@ describe("loaded message pages", () => {
   it("does not re-append the old fetched page after a refresh", () => {
     const first = page(["a"], "c1");
     const second = page(["z"], null, "2026-12-02T08:00:00.000Z");
-    const loaded = syncPages(startPages(first), first, second);
+    const loaded = syncPages(requested(first), first, second);
     const refreshed = page(["a"], "c1");
     const state = syncPages(loaded, refreshed, second);
     expect(ids(state, refreshed)).toEqual(["a", "z"]);
@@ -134,7 +142,7 @@ describe("loaded message pages", () => {
   it("starts over when new messages leave a gap before the loaded pages", () => {
     const first = page(["a", "b"], "c1", "2026-12-02T10:00:00.000Z");
     const second = page(["c"], null, "2026-12-02T09:00:00.000Z");
-    const loaded = syncPages(startPages(first), first, second);
+    const loaded = syncPages(requested(first), first, second);
 
     const gapped = page(["n1", "n2"], "cx", "2026-12-02T12:00:00.000Z");
     const state = syncPages(loaded, gapped, second);
@@ -146,8 +154,33 @@ describe("loaded message pages", () => {
   it("drops loaded pages when the refreshed first page is the whole stream", () => {
     const first = page(["a"], "c1");
     const second = page(["b"], null, "2026-12-02T09:00:00.000Z");
-    const loaded = syncPages(startPages(first), first, second);
+    const loaded = syncPages(requested(first), first, second);
     const refreshed = page(["a"], null);
     expect(ids(syncPages(loaded, refreshed, second), refreshed)).toEqual(["a"]);
+  });
+
+  it("ignores a load-more result that was requested against an older first page", () => {
+    const first = page(["a", "b"], "c1", "2026-12-02T10:00:00.000Z");
+    const inFlight = requested(first);
+    const refreshed = page(["n1", "n2"], "cx", "2026-12-02T12:00:00.000Z");
+    const stale = page(["c"], null, "2026-12-02T09:00:00.000Z");
+
+    const state = syncPages(inFlight, refreshed, stale);
+
+    expect(ids(state, refreshed)).toEqual(["n1", "n2"]);
+    expect(nextCursorOf(state, refreshed)).toBe("cx");
+    expect(syncPages(state, refreshed, stale)).toBe(state);
+  });
+
+  it("appends the next result once a new request is made against the refreshed page", () => {
+    const first = page(["a"], "c1", "2026-12-02T10:00:00.000Z");
+    const refreshed = page(["n1", "n2"], "cx", "2026-12-02T12:00:00.000Z");
+    const stale = page(["c"], null, "2026-12-02T09:00:00.000Z");
+    const fresh = page(["d"], null, "2026-12-02T08:00:00.000Z");
+
+    let state = syncPages(requested(first), refreshed, stale);
+    state = syncPages(markRequested(state), refreshed, fresh);
+
+    expect(ids(state, refreshed)).toEqual(["n1", "n2", "d"]);
   });
 });

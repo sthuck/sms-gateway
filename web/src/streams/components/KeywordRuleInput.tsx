@@ -7,6 +7,7 @@ import {
   removeKeywordAt,
   setKeywordAt,
   type DraftKeywordRule,
+  type RuleUpdater,
   type RulePath,
 } from "../rules";
 import { FieldErrorText } from "./FieldErrorText";
@@ -14,7 +15,7 @@ import { FieldErrorText } from "./FieldErrorText";
 type Props = {
   rule: DraftKeywordRule;
   path: RulePath;
-  onChange: (rule: DraftKeywordRule) => void;
+  onChange: RuleUpdater<DraftKeywordRule>;
 };
 
 function KeywordInput({
@@ -60,7 +61,10 @@ export function KeywordRuleInput({ rule, path, onChange }: Props) {
       <select
         aria-label="Keyword match mode"
         value={rule.match}
-        onChange={(event) => onChange({ ...rule, match: event.target.value as "any" | "all" })}
+        onChange={(event) => {
+          const match = event.target.value as "any" | "all";
+          onChange((current) => ({ ...current, match }));
+        }}
         {...matchErrors.inputProps}
       >
         <option value="any">Any keyword</option>
@@ -74,8 +78,8 @@ export function KeywordRuleInput({ rule, path, onChange }: Props) {
             path={path}
             index={index}
             value={keyword}
-            onChange={(value) => onChange(setKeywordAt(rule, index, value))}
-            onRemove={() => onChange(removeKeywordAt(rule, index))}
+            onChange={(value) => onChange((current) => setKeywordAt(current, index, value))}
+            onRemove={() => onChange((current) => removeKeywordAt(current, index))}
           />
         ))}
       </ul>
@@ -84,7 +88,7 @@ export function KeywordRuleInput({ rule, path, onChange }: Props) {
         type="button"
         className="btn"
         disabled={rule.keywords.length >= MAX_KEYWORDS}
-        onClick={() => onChange(addKeyword(rule))}
+        onClick={() => onChange(addKeyword)}
       >
         Add keyword
       </button>

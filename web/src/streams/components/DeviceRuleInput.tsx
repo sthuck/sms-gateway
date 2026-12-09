@@ -1,12 +1,12 @@
 import { ruleFieldPath } from "../error-paths";
 import { useFieldErrors, useRuleEditor } from "../rule-editor-context";
-import type { LeafOf, RulePath } from "../rules";
+import type { LeafOf, RulePath, RuleUpdater } from "../rules";
 import { FieldErrorText } from "./FieldErrorText";
 
 type Props = {
   rule: LeafOf<"device">;
   path: RulePath;
-  onChange: (rule: LeafOf<"device">) => void;
+  onChange: RuleUpdater<LeafOf<"device">>;
 };
 
 export function DeviceRuleInput({ rule, path, onChange }: Props) {
@@ -20,7 +20,10 @@ export function DeviceRuleInput({ rule, path, onChange }: Props) {
         <select
           aria-label="Device"
           value={rule.device_id}
-          onChange={(event) => onChange({ ...rule, device_id: event.target.value })}
+          onChange={(event) => {
+            const deviceId = event.target.value;
+            onChange((current) => ({ ...current, device_id: deviceId }));
+          }}
           {...inputProps}
         >
           <option value="">Choose a device…</option>
@@ -40,7 +43,10 @@ export function DeviceRuleInput({ rule, path, onChange }: Props) {
           aria-label="Device ID"
           placeholder="Device UUID"
           value={rule.device_id}
-          onChange={(event) => onChange({ ...rule, device_id: event.target.value.trim() })}
+          onChange={(event) => {
+            const deviceId = event.target.value.trim();
+            onChange((current) => ({ ...current, device_id: deviceId }));
+          }}
           {...inputProps}
         />
       )}

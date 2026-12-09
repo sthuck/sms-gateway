@@ -24,6 +24,9 @@ export type DraftRule = LeafRule | GroupRule;
 export type LeafRuleType = LeafRule["type"];
 export type LeafOf<T extends LeafRuleType> = Extract<LeafRule, { type: T }>;
 
+/** Edit a node through an updater so it applies to the latest node, not the rendered one. */
+export type RuleUpdater<R> = (update: (rule: R) => R) => void;
+
 let keyCounter = 0;
 export function nextKey(): string {
   keyCounter += 1;

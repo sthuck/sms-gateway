@@ -1,6 +1,6 @@
 import { ruleFieldPath } from "../error-paths";
 import { useFieldErrors } from "../rule-editor-context";
-import { MAX_REGEX_PATTERN_LEN, type LeafOf, type RulePath } from "../rules";
+import { MAX_REGEX_PATTERN_LEN, type LeafOf, type RulePath, type RuleUpdater } from "../rules";
 
 type PatternRule = LeafOf<"sender_regex" | "body_regex">;
 import { FieldErrorText } from "./FieldErrorText";
@@ -8,7 +8,7 @@ import { FieldErrorText } from "./FieldErrorText";
 type Props = {
   rule: PatternRule;
   path: RulePath;
-  onChange: (rule: PatternRule) => void;
+  onChange: RuleUpdater<PatternRule>;
 };
 
 export function PatternRuleInput({ rule, path, onChange }: Props) {
@@ -23,7 +23,10 @@ export function PatternRuleInput({ rule, path, onChange }: Props) {
         value={rule.pattern}
         maxLength={MAX_REGEX_PATTERN_LEN}
         spellCheck={false}
-        onChange={(event) => onChange({ ...rule, pattern: event.target.value })}
+        onChange={(event) => {
+          const pattern = event.target.value;
+          onChange((current) => ({ ...current, pattern }));
+        }}
         {...inputProps}
       />
       <FieldErrorText errorId={errorId} messages={messages} />
