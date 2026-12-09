@@ -1161,6 +1161,12 @@ export class MemoryShareRepository implements ShareRepository {
       );
     }
     const now = Date.now();
+    /** Snapshots so a failed inviteAudit can undo expiry retirement. */
+    const retiredPending: Array<{
+      share: StreamShare;
+      endedAt: Date | null;
+      endedBy: string | null;
+    }> = [];
     for (const share of this.shares.values()) {
       if (share.streamId !== input.streamId) continue;
       if (share.status !== "pending") continue;
@@ -1169,6 +1175,11 @@ export class MemoryShareRepository implements ShareRepository {
         share.inviteeEmail === email ||
         (requestedGrantee != null && share.granteeId === requestedGrantee)
       ) {
+        retiredPending.push({
+          share,
+          endedAt: share.endedAt,
+          endedBy: share.endedBy,
+        });
         share.status = "revoked";
         share.endedAt = new Date();
         share.endedBy = input.ownerId;
@@ -1227,6 +1238,11 @@ export class MemoryShareRepository implements ShareRepository {
     if (input.inviteAudit) {
       if (this.faultInviteAudit) {
         this.shares.delete(share.id);
+        for (const retired of retiredPending) {
+          retired.share.status = "pending";
+          retired.share.endedAt = retired.endedAt;
+          retired.share.endedBy = retired.endedBy;
+        }
         this.faultInviteAudit = false;
         throw new InfrastructureError("memory share invite audit failed");
       }

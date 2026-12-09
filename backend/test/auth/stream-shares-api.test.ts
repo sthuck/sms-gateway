@@ -544,8 +544,9 @@ describe.skipIf(!migratorOk)("stream shares owner API (STH-70)", () => {
 
   it("POST invite 400 for invalid email and self-invite includes errors[{path:email}] (STH-102)", async () => {
     const headers = await sessionHeaders();
-    // Validation runs after the hourly check; clear the bucket so a prior
-    // 20/hour burn in this file cannot turn these into 429s.
+    // Invalid-email is checked before the hourly limiter; self-invite runs
+    // after it. Clear the bucket so a prior 20/hour burn in this file cannot
+    // turn self-invite into a 429.
     await admin.query(`DELETE FROM app.rate_limit_buckets WHERE bucket_key = $1`, [
       `share_invite:${aliceId}`,
     ]);

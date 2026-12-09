@@ -102,7 +102,7 @@ export function installFakeApi(state: FakeApiState) {
       return problem(404, "not_found");
     }
     if (path === "/v1/streams")
-      return json(200, { streams: Object.values(state.streams), limit: 100 });
+      return json(200, { streams: Object.values(state.streams), limit: 200 });
     const stream = path.match(/^\/v1\/streams\/([^/]+)(\/messages|\/shares)?$/);
     if (stream) {
       const [, id, sub] = stream as [string, string, string | undefined];
