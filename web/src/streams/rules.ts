@@ -1,4 +1,4 @@
-import type { AndGroup, BodyKeywordRule, OrGroup, StreamRule } from "../api/types";
+import type { AndGroup, BodyKeywordRule, OrGroup, StreamMode, StreamRule } from "../api/types";
 
 export const MAX_RULES_DEPTH = 8;
 export const MAX_RULES_NODES = 64;
@@ -224,6 +224,22 @@ export function isRuleComplete(rule: StreamRule): boolean {
 
 export function hasIncompleteRules(rules: readonly StreamRule[]): boolean {
   return !rules.every(isRuleComplete);
+}
+
+export const CONDITIONS_REQUIRED_MESSAGE = "Add at least one condition.";
+export const GROUP_REQUIRES_CONDITION_MESSAGE = "Add at least one condition to this group.";
+
+/** Rules and hybrid streams need at least one condition; AI streams may have none. */
+export function modeRequiresConditions(mode: StreamMode): boolean {
+  return mode !== "ai";
+}
+
+/** Why the draft cannot be saved for lack of conditions, or `null` when it can. */
+export function conditionsRequiredMessage(
+  mode: StreamMode,
+  rules: readonly StreamRule[],
+): string | null {
+  return modeRequiresConditions(mode) && rules.length === 0 ? CONDITIONS_REQUIRED_MESSAGE : null;
 }
 
 export function serializeRule(rule: StreamRule): StreamRule {

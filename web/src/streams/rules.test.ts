@@ -4,7 +4,9 @@ import {
   appendRuleAt,
   canAddRule,
   changeGroupType,
+  CONDITIONS_REQUIRED_MESSAGE,
   changeLeafType,
+  conditionsRequiredMessage,
   countNodes,
   createGroup,
   createLeafRule,
@@ -191,5 +193,18 @@ describe("keyword editing", () => {
     expect(serializeRules([added])).toEqual([
       { type: "body_keyword", match: "any", keywords: ["b", ""] },
     ]);
+  });
+});
+
+describe("conditionsRequiredMessage", () => {
+  it("requires conditions for rules and hybrid streams but not AI streams", () => {
+    expect(conditionsRequiredMessage("rules", [])).toBe(CONDITIONS_REQUIRED_MESSAGE);
+    expect(conditionsRequiredMessage("hybrid", [])).toBe(CONDITIONS_REQUIRED_MESSAGE);
+    expect(conditionsRequiredMessage("ai", [])).toBeNull();
+    expect(conditionsRequiredMessage("rules", nestedApi)).toBeNull();
+  });
+
+  it("counts an empty group as incomplete so it still blocks saving", () => {
+    expect(hasIncompleteRules(toDraftRules([{ type: "and", rules: [] }]))).toBe(true);
   });
 });

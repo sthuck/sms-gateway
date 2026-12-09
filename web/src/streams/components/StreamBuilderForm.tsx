@@ -11,7 +11,7 @@ import {
 } from "../error-paths";
 import type { StreamActionFailure } from "../loaders";
 import { RuleEditorContext, type RuleEditorValue } from "../rule-editor-context";
-import { hasIncompleteRules } from "../rules";
+import { conditionsRequiredMessage, hasIncompleteRules } from "../rules";
 import { draftFromStream, type StreamDraft } from "../stream-body";
 import { useStreamDraft } from "../use-stream-draft";
 import { useStreamPreview } from "../use-stream-preview";
@@ -41,11 +41,13 @@ export function StreamBuilderForm({
   aiEnabled = config.streamsAiEnabled,
 }: Props) {
   const [submittedDraft, setSubmittedDraft] = useState<StreamDraft | null>(null);
+  const [triedToSave, setTriedToSave] = useState(false);
   const preview = useStreamPreview(initialPreview);
   const [draft, editDraft] = useStreamDraft(() => draftFromStream(stream), preview.schedulePreview);
   const saveStream = useSaveStream(stream);
   const actionData = useActionData() as StreamActionFailure | undefined;
   const saving = useNavigation().state !== "idle";
+  const [initialRules] = useState(draft.rules);
 
   // A failed save only describes the draft that was submitted, not later edits.
   const saveFailure = submittedDraft === draft ? actionData : undefined;
@@ -59,8 +61,18 @@ export function StreamBuilderForm({
     updateRules: (update) => editDraft((current) => ({ rules: update(current.rules) })),
   };
 
+  // The API rejects an empty rule set for rules/hybrid streams. Show why only after the user
+  // tried to save or edited the rules, so a fresh form is not red.
+  const missingConditions = conditionsRequiredMessage(draft.mode, draft.rules);
+  const rulesTouched = draft.rules !== initialRules;
+  const requiredMessage = triedToSave || rulesTouched ? missingConditions : null;
+
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (missingConditions) {
+      setTriedToSave(true);
+      return;
+    }
     setSubmittedDraft(draft);
     saveStream(draft);
   };
@@ -88,7 +100,7 @@ export function StreamBuilderForm({
         <fieldset className="builder-rules">
           <legend>Conditions</legend>
           <RuleEditorContext.Provider value={editor}>
-            <RootRuleGroup rules={draft.rules} />
+            <RootRuleGroup rules={draft.rules} requiredMessage={requiredMessage} />
           </RuleEditorContext.Provider>
           <RuleBudgetHint rules={draft.rules} />
         </fieldset>

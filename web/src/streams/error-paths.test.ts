@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
 import type { StreamRule } from "../api/types";
 import {
+  canonicalErrorPath,
   errorsAt,
   fieldErrorsFromError,
   groupFieldErrors,
@@ -78,5 +79,22 @@ describe("unplacedErrors", () => {
       "ai_prompt",
       "rules_json[9].pattern",
     ]);
+  });
+});
+
+describe("rules error alias", () => {
+  it("maps `rules` onto the conditions path and treats it as placed", () => {
+    expect(canonicalErrorPath("rules")).toBe("rules_json");
+    expect(canonicalErrorPath("rules_json")).toBe("rules_json");
+    expect(canonicalErrorPath("rules_json[0].pattern")).toBe("rules_json[0].pattern");
+    const errors = [
+      { path: "rules", message: "at least one rule is required" },
+      { path: "rules_json", message: "must be an array" },
+    ];
+    expect(errorsAt(groupFieldErrors(errors), "rules_json")).toEqual([
+      "at least one rule is required",
+      "must be an array",
+    ]);
+    expect(unplacedErrors(errors, [])).toEqual([]);
   });
 });

@@ -6,6 +6,13 @@ export type FieldErrorMap = ReadonlyMap<string, readonly string[]>;
 
 export const NAME_PATH = "name";
 export const RULES_ROOT_PATH = "rules_json";
+/** The API reports a missing or empty rule set at `rules` as well as at `rules_json`. */
+const RULES_ALIAS_PATH = "rules";
+
+/** Map aliases onto the path the builder renders inline errors at. */
+export function canonicalErrorPath(path: string): string {
+  return path === RULES_ALIAS_PATH ? RULES_ROOT_PATH : path;
+}
 
 /** API path of the rule node at `path`, e.g. `[0, 1]` -> `rules_json[0].rules[1]`. */
 export function ruleNodePath(path: RulePath): string {
@@ -21,7 +28,8 @@ export function ruleFieldPath(path: RulePath, field: string): string {
 
 export function groupFieldErrors(errors: readonly ProblemFieldError[]): FieldErrorMap {
   const map = new Map<string, string[]>();
-  for (const { path, message } of errors) {
+  for (const { path: rawPath, message } of errors) {
+    const path = canonicalErrorPath(rawPath);
     const existing = map.get(path);
     if (existing) existing.push(message);
     else map.set(path, [message]);
@@ -87,7 +95,7 @@ export function unplacedErrors(
   rules: readonly StreamRule[],
 ): ProblemFieldError[] {
   const rendered = renderedErrorPaths(rules);
-  return errors.filter((error) => !rendered.has(error.path));
+  return errors.filter((error) => !rendered.has(canonicalErrorPath(error.path)));
 }
 
 export function mergeFieldErrors(...lists: (readonly ProblemFieldError[])[]): ProblemFieldError[] {

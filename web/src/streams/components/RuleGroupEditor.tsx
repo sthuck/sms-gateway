@@ -2,6 +2,7 @@ import { RULES_ROOT_PATH, ruleNodePath } from "../error-paths";
 import { useFieldErrors, useRuleEditor } from "../rule-editor-context";
 import {
   changeGroupType,
+  GROUP_REQUIRES_CONDITION_MESSAGE,
   removeRuleAt,
   updateRuleAt,
   type DraftRule,
@@ -59,7 +60,14 @@ export function RuleGroupEditor({ group, path }: { group: GroupRule; path: RuleP
     <div className="rule-group" role="group" aria-label={`${group.type.toUpperCase()} group`}>
       <GroupHeader group={group} path={path} />
       <FieldErrorText errorId={nodeErrors.errorId} messages={nodeErrors.messages} />
-      <FieldErrorText errorId={childErrors.errorId} messages={childErrors.messages} />
+      <FieldErrorText
+        errorId={childErrors.errorId}
+        messages={
+          childErrors.messages.length === 0 && group.rules.length === 0
+            ? [GROUP_REQUIRES_CONDITION_MESSAGE]
+            : childErrors.messages
+        }
+      />
       <GroupChildren rules={group.rules} path={path} />
       <AddRuleControls groupPath={path} />
     </div>
@@ -67,12 +75,26 @@ export function RuleGroupEditor({ group, path }: { group: GroupRule; path: RuleP
 }
 
 /** The top-level `rules_json` array, an implicit AND. */
-export function RootRuleGroup({ rules }: { rules: DraftRule[] }) {
+export function RootRuleGroup({
+  rules,
+  requiredMessage = null,
+}: {
+  rules: DraftRule[];
+  /** Client-side "add a condition" message, shown after a save attempt or an edit. */
+  requiredMessage?: string | null;
+}) {
   const { messages, errorId } = useFieldErrors(RULES_ROOT_PATH);
+  // A server error at the same spot already says it; do not stack two messages.
+  const shown = messages.length > 0 ? messages : requiredMessage ? [requiredMessage] : [];
   return (
-    <div className="rule-group rule-root" role="group" aria-label="Conditions">
+    <div
+      className="rule-group rule-root"
+      role="group"
+      aria-label="Conditions"
+      aria-describedby={shown.length > 0 ? errorId : undefined}
+    >
       <p className="hint">A message belongs to the stream when it matches all of these (AND).</p>
-      <FieldErrorText errorId={errorId} messages={messages} />
+      <FieldErrorText errorId={errorId} messages={shown} role="alert" />
       {rules.length === 0 ? <p className="hint">No conditions yet.</p> : null}
       <GroupChildren rules={rules} path={[]} />
       <AddRuleControls groupPath={[]} />
