@@ -43,6 +43,17 @@ class MemoryAudit implements AuditRepository {
       actorId: input.actorId,
     });
   }
+  async list() {
+    return [];
+  }
+  async wouldTruncate() {
+    return false;
+  }
+  export() {
+    return {
+      async *[Symbol.asyncIterator]() {},
+    };
+  }
 }
 
 class MemoryInviteLimiter implements ShareInviteRateLimiter {

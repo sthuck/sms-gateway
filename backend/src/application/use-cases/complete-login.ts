@@ -2,6 +2,7 @@ import { AuthError } from "../../domain/auth/errors.js";
 import type { MappedClaims } from "../../domain/auth/types.js";
 import { InfrastructureError, isInfrastructureError } from "../../domain/errors.js";
 import type { CompleteLoginInput, CompleteLoginResult } from "../../ports/inbound/auth.js";
+import type { AuditRepository } from "../../ports/outbound/audit-repository.js";
 import type { Clock } from "../../ports/outbound/clock.js";
 import type { IdGenerator } from "../../ports/outbound/id-generator.js";
 import type { IdentityRepository } from "../../ports/outbound/identity-repository.js";
@@ -28,6 +29,8 @@ export type CompleteLoginDeps = {
   config: CompleteLoginConfig;
   /** Optional: bind unbound pending invites whose invitee_email matches (STH-71). */
   shares?: ShareRepository | null;
+  /** Optional: append owner.login after session insert (STH-30). */
+  audit?: AuditRepository | null;
   /**
    * Optional warn sink for claim failures. Must never receive the account email.
    * Claim failures must not break login.
@@ -73,6 +76,16 @@ export class CompleteLogin {
       csrfTokenHash: this.deps.hasher.hash(csrfToken),
       expiresAt,
     });
+
+    if (this.deps.audit) {
+      await this.deps.audit.append({
+        ownerId: user.ownerId,
+        actorType: "owner_session",
+        actorId: user.ownerId,
+        action: "owner.login",
+        ip: input.clientIp ?? null,
+      });
+    }
 
     await this.claimPendingShares(user.ownerId, result.claims.email);
 

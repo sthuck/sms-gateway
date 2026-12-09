@@ -14,6 +14,14 @@ function secureCookies(nodeEnv: string): boolean {
   return nodeEnv === "production";
 }
 
+function clientIp(request: FastifyRequest): string | null {
+  const ip = request.ip?.trim();
+  if (!ip || !/^[0-9a-fA-F:.]+$/.test(ip)) {
+    return null;
+  }
+  return ip;
+}
+
 export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.get("/v1/auth/login", async (request, reply) => {
     const config = app.authConfig;
@@ -80,7 +88,11 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     }
 
     try {
-      const result = await completeLogin.execute({ callbackUrl, sealedState });
+      const result = await completeLogin.execute({
+        callbackUrl,
+        sealedState,
+        clientIp: clientIp(request),
+      });
       const secure = secureCookies(configAsNodeEnv());
 
       reply.setCookie(config.sessionCookieName, result.sessionId, {

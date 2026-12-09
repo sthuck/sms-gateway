@@ -344,16 +344,19 @@ export class PgShareRepository implements ShareRepository {
           const finishCreated = async (share: StreamShare): Promise<InsertStreamShareResult> => {
             if (input.inviteAudit) {
               await client.query(
-                `INSERT INTO audit_log (owner_id, actor_type, actor_id, action, stream_id, ip)
-                 VALUES (
+                `INSERT INTO audit_log (
+                   owner_id, actor_type, actor_id, action, stream_id, target_type, target_id, ip
+                 ) VALUES (
                    app.current_owner_id(),
-                   'user',
+                   'owner_session',
                    $1,
                    'share.invite',
                    $2,
-                   $3::inet
+                   'stream_share',
+                   $3,
+                   $4::inet
                  )`,
-                [input.inviteAudit.actorId, input.streamId, input.inviteAudit.ip ?? null],
+                [input.inviteAudit.actorId, input.streamId, share.id, input.inviteAudit.ip ?? null],
               );
             }
             return { outcome: "created", share };

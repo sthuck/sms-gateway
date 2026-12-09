@@ -8,6 +8,8 @@ export type StartLoginResult = {
 export type CompleteLoginInput = {
   callbackUrl: URL;
   sealedState: string;
+  /** Optional client IP for owner.login audit; null/undefined omits. */
+  clientIp?: string | null;
 };
 
 export type CompleteLoginResult = {

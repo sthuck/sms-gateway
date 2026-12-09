@@ -270,8 +270,8 @@ export async function seedTwoOwners(admin: Pool): Promise<SeededOwners> {
     await client.query(
       `INSERT INTO audit_log (owner_id, actor_type, actor_id, action, stream_id, message_count)
        VALUES
-         ($1, 'user', $1, 'stream.read', $2, 1),
-         ($3, 'user', $3, 'stream.read', $4, 1)`,
+         ($1, 'owner_session', $1, 'stream.read', $2, 1),
+         ($3, 'owner_session', $3, 'stream.read', $4, 1)`,
       [userA, streamA, userB, streamB],
     );
 

@@ -32,9 +32,11 @@ export class RevokeOwnerAccessToken {
       if (outcome === "revoked") {
         await this.deps.audit.append({
           ownerId: input.ownerId,
-          actorType: "user",
+          actorType: "owner_session",
           actorId: input.ownerId,
           action: "token.revoke",
+          targetType: "owner_access_token",
+          targetId: input.tokenId,
           ip: input.clientIp ?? null,
         });
       }

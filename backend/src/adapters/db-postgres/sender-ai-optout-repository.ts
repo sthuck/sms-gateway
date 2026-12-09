@@ -57,7 +57,7 @@ export class PgSenderAiOptoutRepository implements SenderAiOptoutRepository {
             `INSERT INTO audit_log (owner_id, actor_type, actor_id, action, ip)
              VALUES (
                app.current_owner_id(),
-               'user',
+               'owner_session',
                $1,
                'ai_optout.create',
                $2::inet
@@ -106,7 +106,7 @@ export class PgSenderAiOptoutRepository implements SenderAiOptoutRepository {
           `INSERT INTO audit_log (owner_id, actor_type, actor_id, action, ip)
            VALUES (
              app.current_owner_id(),
-             'user',
+             'owner_session',
              $1,
              'ai_optout.delete',
              $2::inet

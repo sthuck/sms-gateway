@@ -18,6 +18,7 @@ import {
 import { DEFAULT_STREAM_MESSAGES_LIMIT } from "../../application/use-cases/list-stream-messages.js";
 import { DEFAULT_PREVIEW_LIMIT } from "../../application/use-cases/preview-stream.js";
 import { requireOwnerReadAuth, requireOwnerWriteAuth } from "./auth-plugin.js";
+import { appendPatReadAudit } from "./pat-read-audit.js";
 import { mapShareError, mapStreamError } from "./stream-plugin.js";
 import { sendProblem } from "./problems.js";
 import { listStreamMessagesQuerySchema, sendInvalidQuery } from "./query-params.js";
@@ -461,6 +462,8 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
       try {
         const result = await listMessages.execute(listInput);
         if (result.shared) {
+          // share.read audit is written inside app.shared_stream_page — do not
+          // double-count with a PAT stream.messages.read row.
           return reply.status(200).send({
             messages: result.messages.map((m) => ({
               id: m.id,
@@ -475,6 +478,11 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
             order: result.order,
           });
         }
+        await appendPatReadAudit(request, {
+          action: "stream.messages.read",
+          messageCount: result.messages.length,
+          streamId: id,
+        });
         return reply.status(200).send({
           messages: result.messages.map((m) => ({
             id: m.id,

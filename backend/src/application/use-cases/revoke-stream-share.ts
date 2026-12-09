@@ -33,10 +33,12 @@ export class RevokeStreamShare {
       if (outcome === "revoked") {
         await this.deps.audit.append({
           ownerId: input.ownerId,
-          actorType: "user",
+          actorType: "owner_session",
           actorId: input.ownerId,
           action: "share.revoke",
           streamId: input.streamId,
+          targetType: "stream_share",
+          targetId: input.shareId,
           ip: input.clientIp ?? null,
         });
       }

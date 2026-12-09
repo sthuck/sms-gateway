@@ -72,6 +72,13 @@ import type {
   SenderAiOptoutRepository,
 } from "../../../src/ports/outbound/sender-ai-optout-repository.js";
 import type {
+  AppendAuditInput,
+  AuditEntryRecord,
+  AuditRepository,
+  ExportAuditEntriesInput,
+  ListAuditEntriesInput,
+} from "../../../src/ports/outbound/audit-repository.js";
+import type {
   IncomingShare,
   SharedStreamListEntry,
   SharedStreamMessage,
@@ -1577,5 +1584,35 @@ export class MemorySenderAiOptoutRepository implements SenderAiOptoutRepository 
     return this.rows
       .filter((r) => r.ownerId === ownerId)
       .map((r) => ({ normalized: r.normalized }));
+  }
+}
+
+export class MemoryAuditRepository implements AuditRepository {
+  readonly events: AppendAuditInput[] = [];
+  fault?: FaultSwitch;
+
+  async append(input: AppendAuditInput): Promise<void> {
+    maybeFault(this.fault, "memory audit append failed");
+    this.events.push(input);
+  }
+
+  async list(input: ListAuditEntriesInput): Promise<AuditEntryRecord[]> {
+    maybeFault(this.fault, "memory audit list failed");
+    void input;
+    return [];
+  }
+
+  async wouldTruncate(input: ExportAuditEntriesInput): Promise<boolean> {
+    maybeFault(this.fault, "memory audit wouldTruncate failed");
+    void input;
+    return false;
+  }
+
+  export(input: ExportAuditEntriesInput): AsyncIterable<AuditEntryRecord> {
+    maybeFault(this.fault, "memory audit export failed");
+    void input;
+    return {
+      async *[Symbol.asyncIterator]() {},
+    };
   }
 }

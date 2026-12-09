@@ -155,6 +155,7 @@ export async function buildAuthStack(options: BuildAuthStackOptions): Promise<Au
   const users = new PgUserRepository(pool);
   const sessions = new PgSessionRepository(pool);
   const shares = new PgShareRepository(pool);
+  const audit = new PgAuditRepository(pool);
   const ids = systemIdGenerator;
   const hasher = sha256TokenHasher;
   const clock = systemClock;
@@ -170,6 +171,7 @@ export async function buildAuthStack(options: BuildAuthStackOptions): Promise<Au
       hasher,
       clock,
       shares,
+      audit,
       // Never include the account email — claim failures must not break login.
       logWarn: (message, meta) => {
         console.warn(JSON.stringify({ level: "warn", msg: message, ...meta }));

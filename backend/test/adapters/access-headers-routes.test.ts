@@ -31,6 +31,11 @@ function stubTokenRepo(): OwnerAccessTokenRepository {
 function stubAuditRepo(): AuditRepository {
   return {
     append: async () => undefined,
+    list: async () => [],
+    wouldTruncate: async () => false,
+    export: () => ({
+      async *[Symbol.asyncIterator]() {},
+    }),
   };
 }
 
