@@ -6,11 +6,18 @@
  *
  * VITE_APK_DOWNLOAD_URL: placeholder until the Android release ticket publishes
  * a real download URL. Leave unset to show install-instructions placeholder.
+ *
+ * VITE_STREAMS_AI_ENABLED: "true" reveals the AI / hybrid stream mode placeholder in the stream
+ * builder. Off by default; AI classification is not implemented server-side yet.
  */
 export const config = {
   apiBaseUrl: (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, ""),
   apkDownloadUrl: import.meta.env.VITE_APK_DOWNLOAD_URL?.trim() || null,
   pairingPollIntervalMs: 2500,
+  streamsAiEnabled: import.meta.env.VITE_STREAMS_AI_ENABLED?.trim() === "true",
+  streamPreviewDebounceMs: 350,
+  streamPreviewLimit: 200,
+  streamPollIntervalMs: 2000,
   csrfCookieName: (import.meta.env.VITE_CSRF_COOKIE_NAME ?? "sms_csrf").trim() || "sms_csrf",
 } as const;
 

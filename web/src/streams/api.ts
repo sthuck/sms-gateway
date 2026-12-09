@@ -1,0 +1,44 @@
+import type { ApiClient } from "../api/client";
+import type {
+  CreateStreamRequest,
+  PatchStreamRequest,
+  PreviewStreamRequest,
+  PreviewStreamResponse,
+  Stream,
+  StreamList,
+  StreamMessageList,
+} from "../api/types";
+
+export const STREAM_LIST_LIMIT = 100;
+export const STREAM_MESSAGES_LIMIT = 50;
+
+type Client = Pick<ApiClient, "get" | "post" | "patch" | "delete">;
+
+export function streamPath(id: string): string {
+  return `/v1/streams/${encodeURIComponent(id)}`;
+}
+
+export function streamMessagesPath(id: string, cursor?: string | null): string {
+  const params = new URLSearchParams({ limit: String(STREAM_MESSAGES_LIMIT) });
+  if (cursor) params.set("cursor", cursor);
+  return `${streamPath(id)}/messages?${params.toString()}`;
+}
+
+export const listStreams = (api: Client) =>
+  api.get<StreamList>(`/v1/streams?limit=${STREAM_LIST_LIMIT}`);
+
+export const getStream = (api: Client, id: string) => api.get<Stream>(streamPath(id));
+
+export const getStreamMessages = (api: Client, id: string, cursor?: string | null) =>
+  api.get<StreamMessageList>(streamMessagesPath(id, cursor));
+
+export const createStream = (api: Client, body: CreateStreamRequest) =>
+  api.post<Stream>("/v1/streams", body);
+
+export const patchStream = (api: Client, id: string, body: PatchStreamRequest) =>
+  api.patch<Stream>(streamPath(id), body);
+
+export const deleteStream = (api: Client, id: string) => api.delete<void>(streamPath(id));
+
+export const previewStream = (api: Client, body: PreviewStreamRequest) =>
+  api.post<PreviewStreamResponse>("/v1/streams:preview", body);

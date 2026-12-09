@@ -13,6 +13,9 @@ export function HomePage() {
           <Link to="/inbox">Inbox</Link> — browse and search messages
         </li>
         <li>
+          <Link to="/streams">Streams</Link> — rule-based views with a live match preview
+        </li>
+        <li>
           <Link to="/devices">Devices</Link> — rename or revoke paired phones
         </li>
         <li>
