@@ -1,10 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
+import { createPool } from "../../src/adapters/db-postgres/pool.js";
 import { PgShareRepository } from "../../src/adapters/db-postgres/share-repository.js";
 import { withOwner } from "../../src/adapters/db-postgres/with-owner.js";
 import { InfrastructureError } from "../../src/domain/errors.js";
-import { ShareError } from "../../src/domain/share/errors.js";
 import {
+  MAX_PENDING_SHARES_PER_OWNER,
+  MAX_SHARES_PER_STREAM,
+  ShareError,
+} from "../../src/domain/share/index.js";
+import {
+  appDatabaseUrl,
   canConnect,
   createAdminPool,
   createAppPool,
@@ -1093,5 +1099,281 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
       [expiredId],
     );
     expect(row.rows[0]?.status).toBe("pending");
+  });
+
+  describe("invite caps race-safe (STH-107)", () => {
+    async function revokeOwnerShares(forOwnerId: string): Promise<void> {
+      await admin.query(
+        `UPDATE stream_shares
+         SET status = 'revoked', ended_at = now()
+         WHERE owner_id = $1 AND status IN ('pending', 'active')`,
+        [forOwnerId],
+      );
+    }
+
+    async function countLive(forStreamId: string): Promise<number> {
+      const { rows } = await admin.query<{ n: string }>(
+        `SELECT COUNT(*)::text AS n
+         FROM stream_shares
+         WHERE stream_id = $1
+           AND (
+             status = 'active'
+             OR (status = 'pending' AND expires_at > now())
+           )`,
+        [forStreamId],
+      );
+      return Number(rows[0]?.n ?? 0);
+    }
+
+    async function countPending(forOwnerId: string): Promise<number> {
+      const { rows } = await admin.query<{ n: string }>(
+        `SELECT COUNT(*)::text AS n
+         FROM stream_shares
+         WHERE owner_id = $1
+           AND status = 'pending'
+           AND expires_at > now()`,
+        [forOwnerId],
+      );
+      return Number(rows[0]?.n ?? 0);
+    }
+
+    async function seedLiveShares(
+      forStreamId: string,
+      n: number,
+      emailPrefix: string,
+    ): Promise<void> {
+      for (let i = 0; i < n; i += 1) {
+        await admin.query(
+          `INSERT INTO stream_shares (owner_id, stream_id, invitee_email, status, expires_at)
+           VALUES ($1, $2, $3, 'pending', now() + interval '7 days')`,
+          [ownerId, forStreamId, `${emailPrefix}-${i}@example.com`],
+        );
+      }
+    }
+
+    it("per-stream cap: max-1 / max / max+1 boundaries", async () => {
+      expect(MAX_SHARES_PER_STREAM).toBe(10);
+      await revokeOwnerShares(ownerId);
+      const capStream = (
+        await admin.query<{ id: string }>(
+          `INSERT INTO streams (owner_id, name, mode) VALUES ($1, 'STH-107 stream cap', 'rules')
+           RETURNING id`,
+          [ownerId],
+        )
+      ).rows[0]!.id;
+
+      await seedLiveShares(capStream, MAX_SHARES_PER_STREAM - 1, "sth107-stream-pre");
+      expect(await countLive(capStream)).toBe(MAX_SHARES_PER_STREAM - 1);
+
+      const atMax = await shares.insert({
+        ownerId,
+        streamId: capStream,
+        inviteeEmail: "sth107-stream-at-max@example.com",
+      });
+      expect(atMax).toEqual(
+        expect.objectContaining({ outcome: "created", share: expect.any(Object) }),
+      );
+      expect(await countLive(capStream)).toBe(MAX_SHARES_PER_STREAM);
+
+      const over = await shares.insert({
+        ownerId,
+        streamId: capStream,
+        inviteeEmail: "sth107-stream-over@example.com",
+      });
+      expect(over).toEqual({ outcome: "limit_exceeded", limit: "per_stream" });
+      expect(await countLive(capStream)).toBe(MAX_SHARES_PER_STREAM);
+    });
+
+    it("pending-owner cap: max-1 / max / max+1 boundaries", async () => {
+      expect(MAX_PENDING_SHARES_PER_OWNER).toBe(25);
+      await revokeOwnerShares(ownerId);
+      const streams: string[] = [];
+      for (let s = 0; s < 3; s += 1) {
+        streams.push(
+          (
+            await admin.query<{ id: string }>(
+              `INSERT INTO streams (owner_id, name, mode) VALUES ($1, $2, 'rules')
+               RETURNING id`,
+              [ownerId, `STH-107 pending cap ${s}`],
+            )
+          ).rows[0]!.id,
+        );
+      }
+
+      let seeded = 0;
+      for (const sid of streams) {
+        for (let i = 0; i < 10 && seeded < MAX_PENDING_SHARES_PER_OWNER - 1; i += 1) {
+          await admin.query(
+            `INSERT INTO stream_shares (owner_id, stream_id, invitee_email, status, expires_at)
+             VALUES ($1, $2, $3, 'pending', now() + interval '7 days')`,
+            [ownerId, sid, `sth107-pending-pre-${seeded}@example.com`],
+          );
+          seeded += 1;
+        }
+      }
+      expect(seeded).toBe(MAX_PENDING_SHARES_PER_OWNER - 1);
+      expect(await countPending(ownerId)).toBe(MAX_PENDING_SHARES_PER_OWNER - 1);
+
+      const target = streams[2]!;
+      const atMax = await shares.insert({
+        ownerId,
+        streamId: target,
+        inviteeEmail: "sth107-pending-at-max@example.com",
+      });
+      expect(atMax?.outcome).toBe("created");
+      expect(await countPending(ownerId)).toBe(MAX_PENDING_SHARES_PER_OWNER);
+
+      const over = await shares.insert({
+        ownerId,
+        streamId: target,
+        inviteeEmail: "sth107-pending-over@example.com",
+      });
+      expect(over).toEqual({ outcome: "limit_exceeded", limit: "pending_owner" });
+      expect(await countPending(ownerId)).toBe(MAX_PENDING_SHARES_PER_OWNER);
+    });
+
+    it("concurrent invites at 9 live shares: exactly one succeeds, ends at 10", async () => {
+      await revokeOwnerShares(ownerId);
+      const raceStream = (
+        await admin.query<{ id: string }>(
+          `INSERT INTO streams (owner_id, name, mode) VALUES ($1, 'STH-107 race stream', 'rules')
+           RETURNING id`,
+          [ownerId],
+        )
+      ).rows[0]!.id;
+      await seedLiveShares(raceStream, MAX_SHARES_PER_STREAM - 1, "sth107-race-pre");
+      expect(await countLive(raceStream)).toBe(MAX_SHARES_PER_STREAM - 1);
+
+      const racePool = createPool({ connectionString: appDatabaseUrl(), max: 24 });
+      const raceShares = new PgShareRepository(racePool);
+      try {
+        const N = 20;
+        const settled = await Promise.all(
+          Array.from({ length: N }, (_, i) =>
+            raceShares.insert({
+              ownerId,
+              streamId: raceStream,
+              inviteeEmail: `sth107-race-${i}@example.com`,
+            }),
+          ),
+        );
+        expect(settled.every((r) => r !== null)).toBe(true);
+        expect(settled.filter((r) => r?.outcome === "created")).toHaveLength(1);
+        expect(
+          settled.filter((r) => r?.outcome === "limit_exceeded" && r.limit === "per_stream"),
+        ).toHaveLength(N - 1);
+        expect(await countLive(raceStream)).toBe(MAX_SHARES_PER_STREAM);
+      } finally {
+        await racePool.end().catch(() => undefined);
+      }
+    });
+
+    it("concurrent invites at 24 pending: exactly one succeeds, ends at 25", async () => {
+      await revokeOwnerShares(ownerId);
+      // Seed pending on other streams so the invite target is empty (avoids per-stream cap).
+      const fillerStreams: string[] = [];
+      for (let s = 0; s < 3; s += 1) {
+        fillerStreams.push(
+          (
+            await admin.query<{ id: string }>(
+              `INSERT INTO streams (owner_id, name, mode) VALUES ($1, $2, 'rules')
+               RETURNING id`,
+              [ownerId, `STH-107 race pending filler ${s}`],
+            )
+          ).rows[0]!.id,
+        );
+      }
+      const target = (
+        await admin.query<{ id: string }>(
+          `INSERT INTO streams (owner_id, name, mode) VALUES ($1, 'STH-107 race pending target', 'rules')
+           RETURNING id`,
+          [ownerId],
+        )
+      ).rows[0]!.id;
+
+      let seeded = 0;
+      for (const sid of fillerStreams) {
+        for (let i = 0; i < 10 && seeded < MAX_PENDING_SHARES_PER_OWNER - 1; i += 1) {
+          await admin.query(
+            `INSERT INTO stream_shares (owner_id, stream_id, invitee_email, status, expires_at)
+             VALUES ($1, $2, $3, 'pending', now() + interval '7 days')`,
+            [ownerId, sid, `sth107-race-pending-pre-${seeded}@example.com`],
+          );
+          seeded += 1;
+        }
+      }
+      expect(seeded).toBe(MAX_PENDING_SHARES_PER_OWNER - 1);
+      expect(await countPending(ownerId)).toBe(MAX_PENDING_SHARES_PER_OWNER - 1);
+      expect(await countLive(target)).toBe(0);
+
+      const racePool = createPool({ connectionString: appDatabaseUrl(), max: 24 });
+      const raceShares = new PgShareRepository(racePool);
+      try {
+        const N = 20;
+        const settled = await Promise.all(
+          Array.from({ length: N }, (_, i) =>
+            raceShares.insert({
+              ownerId,
+              streamId: target,
+              inviteeEmail: `sth107-race-pending-${i}@example.com`,
+            }),
+          ),
+        );
+        expect(settled.every((r) => r !== null)).toBe(true);
+        expect(settled.filter((r) => r?.outcome === "created")).toHaveLength(1);
+        expect(
+          settled.filter((r) => r?.outcome === "limit_exceeded" && r.limit === "pending_owner"),
+        ).toHaveLength(N - 1);
+        expect(await countPending(ownerId)).toBe(MAX_PENDING_SHARES_PER_OWNER);
+      } finally {
+        await racePool.end().catch(() => undefined);
+      }
+    });
+
+    it("concurrent invites for different owners do not block each other", async () => {
+      await revokeOwnerShares(ownerId);
+      const otherOwner = (
+        await admin.query<{ id: string }>(
+          `INSERT INTO users (email, display_name) VALUES ('sth107-other-owner@example.com', 'Other')
+           RETURNING id`,
+        )
+      ).rows[0]!.id;
+      await admin.query(`UPDATE users SET owner_id = id WHERE id = $1`, [otherOwner]);
+      const ownerStream = (
+        await admin.query<{ id: string }>(
+          `INSERT INTO streams (owner_id, name, mode) VALUES ($1, 'STH-107 owner A', 'rules')
+           RETURNING id`,
+          [ownerId],
+        )
+      ).rows[0]!.id;
+      const otherStream = (
+        await admin.query<{ id: string }>(
+          `INSERT INTO streams (owner_id, name, mode) VALUES ($1, 'STH-107 owner B', 'rules')
+           RETURNING id`,
+          [otherOwner],
+        )
+      ).rows[0]!.id;
+
+      const racePool = createPool({ connectionString: appDatabaseUrl(), max: 8 });
+      const raceShares = new PgShareRepository(racePool);
+      try {
+        const [a, b] = await Promise.all([
+          raceShares.insert({
+            ownerId,
+            streamId: ownerStream,
+            inviteeEmail: "sth107-owner-a-invite@example.com",
+          }),
+          raceShares.insert({
+            ownerId: otherOwner,
+            streamId: otherStream,
+            inviteeEmail: "sth107-owner-b-invite@example.com",
+          }),
+        ]);
+        expect(a?.outcome).toBe("created");
+        expect(b?.outcome).toBe("created");
+      } finally {
+        await racePool.end().catch(() => undefined);
+      }
+    });
   });
 });

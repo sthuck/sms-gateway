@@ -218,6 +218,20 @@ async function hasLiveGranteeShare(
   return Boolean(byGrantee.rows[0]);
 }
 
+/**
+ * Serialize invite-cap checks per owner for the rest of this transaction (STH-107).
+ * One owner-scoped lock covers both the per-stream live cap and the per-owner
+ * pending cap (each stream has exactly one owner). Keyed on owner_id, never email.
+ * Uses a transaction-scoped advisory lock so FORCE RLS / withOwner do not need a
+ * FOR UPDATE row the app role can always see.
+ */
+async function lockInviteCaps(client: PoolClient, ownerId: string): Promise<void> {
+  await client.query(
+    `SELECT pg_advisory_xact_lock(hashtextextended('invite-caps:' || $1::text, 0))`,
+    [ownerId],
+  );
+}
+
 /** Move expired pending rows out of the live unique indexes before insert. */
 async function retireExpiredPending(
   client: PoolClient,
@@ -251,6 +265,10 @@ export class PgShareRepository implements ShareRepository {
             [input.streamId],
           );
           if (!stream.rows[0]) return null;
+
+          // Cap serialization before COUNT+INSERT (and before expiry retirement that
+          // feeds those counts). Accept/decline/leave do not raise either cap.
+          await lockInviteCaps(client, input.ownerId);
 
           const email = input.inviteeEmail.trim().toLowerCase();
           const requestedGrantee = input.granteeId ?? null;
