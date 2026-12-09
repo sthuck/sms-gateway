@@ -13,7 +13,7 @@ import {
 import { makeAiOptout } from "../test/streams-fixtures";
 
 function renderPage(path = "/settings/ai-optouts") {
-  const router = createMemoryRouter(createAppRoutes({ sharingEnabled: false }), {
+  const router = createMemoryRouter(createAppRoutes({ sharingEnabled: false, aiEnabled: true }), {
     initialEntries: [path],
   });
   render(<RouterProvider router={router} />);

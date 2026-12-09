@@ -24,8 +24,10 @@ RUN pnpm install --filter @sms-gateway/web... --frozen-lockfile
 COPY web ./web
 ARG VITE_APK_DOWNLOAD_URL=""
 ARG VITE_CSRF_COOKIE_NAME=""
+ARG VITE_APP_VERSION=""
 ENV VITE_APK_DOWNLOAD_URL=${VITE_APK_DOWNLOAD_URL}
 ENV VITE_CSRF_COOKIE_NAME=${VITE_CSRF_COOKIE_NAME}
+ENV VITE_APP_VERSION=${VITE_APP_VERSION}
 RUN pnpm --filter @sms-gateway/web build
 
 FROM node:22-bookworm-slim AS runtime

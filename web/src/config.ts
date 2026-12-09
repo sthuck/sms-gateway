@@ -1,3 +1,5 @@
+import { resolveAppVersion } from "./app-version";
+
 /**
  * Runtime config (build-time Vite env only — no secrets).
  *
@@ -13,12 +15,20 @@
  * VITE_STREAM_SHARING_ENABLED: "true" shows the stream sharing UI (Share dialog, share list,
  * rule-editor banner) and calls the owner share endpoints. Off by default until the backend
  * share endpoints (STH-70) are deployed; with it off, no share endpoint is ever called.
+ *
+ * VITE_AI_ENABLED: "true" shows the AI opt-out settings page (nav link and route). Off by default;
+ * with it off the route is not registered and no `/v1/ai-optouts` call is made.
+ *
+ * VITE_APP_VERSION: release tag shown in the footer (e.g. `v0.9.9`). When unset, vite.config.ts
+ * falls back to `dev-<short git sha>`, or plain `dev` without git.
  */
 export const config = {
   apiBaseUrl: (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, ""),
   apkDownloadUrl: import.meta.env.VITE_APK_DOWNLOAD_URL?.trim() || null,
   pairingPollIntervalMs: 2500,
   streamSharingEnabled: import.meta.env.VITE_STREAM_SHARING_ENABLED?.trim() === "true",
+  aiEnabled: import.meta.env.VITE_AI_ENABLED?.trim() === "true",
+  appVersion: resolveAppVersion(import.meta.env.VITE_APP_VERSION),
   streamsAiEnabled: import.meta.env.VITE_STREAMS_AI_ENABLED?.trim() === "true",
   streamPreviewDebounceMs: 350,
   streamPreviewLimit: 200,
