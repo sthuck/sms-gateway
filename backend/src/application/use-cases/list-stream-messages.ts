@@ -265,7 +265,14 @@ export class ListStreamMessages {
     });
     if (owned.messages !== null) {
       if (hasText) {
-        return this.searchOwnedResume(input.ownerId, owned.messages, limit, qLower, maxScan);
+        return this.searchOwnedResume(
+          input.ownerId,
+          owned.messages,
+          limit,
+          qLower,
+          maxScan,
+          afterSeq,
+        );
       }
       const page = owned.messages;
       const hasMore = page.length > limit;
@@ -343,6 +350,7 @@ export class ListStreamMessages {
     limit: number,
     qLower: string,
     maxScan: number,
+    afterSeq: number,
   ): Promise<ListStreamMessagesOwnedResult> {
     const budgetMs = this.deps.searchBudgetMs ?? MESSAGE_SEARCH_BUDGET_MS;
     const scan = await scanDecryptFilter({
@@ -363,12 +371,19 @@ export class ListStreamMessages {
       hasText: true,
     });
 
-    let nextCursor: string | null = null;
+    // Sequence mode always returns a resume cursor (contract: poll forever),
+    // including the last search page so clients can resume after new matches.
+    let nextSeq = afterSeq;
     if (cursorSource?.kind === "match") {
-      nextCursor = encodeStreamResumeCursor({ s: cursorSource.match.membershipSeq });
+      nextSeq = cursorSource.match.membershipSeq;
     } else if (cursorSource?.kind === "scanned") {
-      nextCursor = encodeStreamResumeCursor({ s: cursorSource.row.membershipSeq });
+      nextSeq = cursorSource.row.membershipSeq;
+    } else if (page.length > 0) {
+      nextSeq = page[page.length - 1]!.membershipSeq;
+    } else if (scan.lastScanned) {
+      nextSeq = scan.lastScanned.membershipSeq;
     }
+    const nextCursor = encodeStreamResumeCursor({ s: nextSeq });
 
     return {
       shared: false,

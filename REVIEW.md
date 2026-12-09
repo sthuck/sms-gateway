@@ -483,6 +483,14 @@ Source: [PR #18 review](https://github.com/sthuck/sms-gateway/pull/18#pullreques
 | 2026-12-09 | Backend | `invite-stream-share.ts` (~57-63)                                    | medium   | The hourly invite budget is consumed before stream ownership / existence is checked, so probing foreign or missing stream ids still spends the owner's 20/hour.                              | Check stream visibility first (or refund the bucket hit on 404).                                                                   |
 | 2026-12-09 | Backend | `0008_claim_pending_expire_bound.sql`                                | minor    | `claim_pending_shares` turns the owner's expired bound pending rows into `revoked` when the grantee logs in, which can hint to the owner that the invitee signed in.                         | Defer retirement to the owner's next invite path only, or keep expired pending until a sweeper without writing `revoked` on claim. |
 
+## STH-91 / STH-34 follow-ups (PR #29 review + MCP)
+
+| Date       | Area    | Location | Severity | Description | Suggestion |
+| ---------- | ------- | -------- | -------- | ----------- | ---------- |
+| 2026-12-09 | Backend | MCP audit channel tag | info | MCP calls are not distinguishable in audit (channel tag deferred). REST already audits stream reads; MCP must not invent a client-settable `channel=mcp` header. | Track a server-side channel tag later if product needs MCP vs REST attribution. |
+| 2026-12-09 | Backend | Owner `q` search rate limit | medium | No per-owner / per-PAT limiter on owner stream (or inbox) `q` searches beyond the shared scan/time budget. | Tracked in [STH-93](https://linear.app/sthuck/issue/STH-93) (MCP per-token limit should cover `search_stream`). |
+| 2026-12-09 | Backend | `searchOwnedBrowse` / `searchOwnedResume` | minor | Near-duplicate helpers in `list-stream-messages.ts`. Left as-is (not a trivial dedupe without risking cursor semantics). | Fold together in a later cleanup once sequence+search polling tests stay green. |
+
 ## STH-107 review (PR #28)
 
 | Date       | Area    | Location                                                         | Severity | Description                                                                                                                                                                                                 | Suggestion                                                                                                                                                          |

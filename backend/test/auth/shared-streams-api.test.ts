@@ -278,6 +278,31 @@ describe.skipIf(!migratorOk)("shared stream reads (STH-73)", () => {
       })),
     });
 
+    // Non-member inbox message with OTP — must never appear in stream search (STH-91 M2).
+    {
+      const deviceMsgId = "sth73-orphan-otp";
+      const ciphertext = await bodyCodec.encode(
+        { ownerId: aliceId, deviceId: aliceDeviceId, deviceMsgId },
+        "OTP orphan-not-in-stream",
+      );
+      await withOwner(appPool, aliceId, async (client) => {
+        await client.query(
+          `INSERT INTO messages (
+             owner_id, device_id, device_msg_id, sender, body_ciphertext,
+             received_at, sim_slot, direction
+           ) VALUES ($1, $2, $3, $4, $5, $6, 1, 'inbound')`,
+          [
+            aliceId,
+            aliceDeviceId,
+            deviceMsgId,
+            "+1555000",
+            Buffer.from(ciphertext),
+            new Date(Date.UTC(2026, 11, 1, 12, 59, 0)).toISOString(),
+          ],
+        );
+      });
+    }
+
     const invite = await app.inject({
       method: "POST",
       url: `/v1/streams/${streamId}/shares`,
@@ -536,6 +561,7 @@ describe.skipIf(!migratorOk)("shared stream reads (STH-73)", () => {
       });
       const body = res.json() as { messages: Array<{ body: string }> };
       expect(body.messages.map((m) => m.body).sort()).toEqual(["OTP one", "OTP three", "OTP two"]);
+      expect(body.messages.some((m) => m.body.includes("orphan"))).toBe(false);
     }
   });
 
@@ -597,6 +623,13 @@ describe.skipIf(!migratorOk)("shared stream reads (STH-73)", () => {
       (tooLong.json() as { errors?: Array<{ path: string }> }).errors?.some((e) => e.path === "q"),
     ).toBe(true);
 
+    const maxMinusOne = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${streamId}/messages?q=${"a".repeat(199)}`,
+      headers: await headersFor(aliceSession, aliceCsrf),
+    });
+    expect(maxMinusOne.statusCode).toBe(200);
+
     const atMax = await app.inject({
       method: "GET",
       url: `/v1/streams/${streamId}/messages?q=${"a".repeat(200)}`,
@@ -617,6 +650,79 @@ describe.skipIf(!migratorOk)("shared stream reads (STH-73)", () => {
       headers: await headersFor(aliceSession, aliceCsrf),
     });
     expectAuthProblem(userApi, "/v1/streams/{id}/messages", "get", nulQ, 400);
+  });
+
+  it("pending and revoked grantees with q get the same 404 as without q", async () => {
+    const pendingStream = await app.inject({
+      method: "POST",
+      url: "/v1/streams",
+      headers: await headersFor(aliceSession, aliceCsrf),
+      payload: {
+        name: "Pending search stream",
+        mode: "rules",
+        rules_json: [{ type: "body_keyword", match: "any", keywords: ["OTP"] }],
+      },
+    });
+    expect(pendingStream.statusCode).toBe(201);
+    const pendingStreamId = (pendingStream.json() as { id: string }).id;
+
+    const inviteCarol = await app.inject({
+      method: "POST",
+      url: `/v1/streams/${pendingStreamId}/shares`,
+      headers: await headersFor(aliceSession, aliceCsrf),
+      payload: { email: "carol-sth73@example.com" },
+    });
+    expect(inviteCarol.statusCode).toBe(201);
+    const pendingShareId = (
+      (
+        await app.inject({
+          method: "GET",
+          url: `/v1/streams/${pendingStreamId}/shares`,
+          headers: await headersFor(aliceSession, aliceCsrf),
+        })
+      ).json() as { shares: Array<{ id: string; invitee_email: string }> }
+    ).shares.find((s) => s.invitee_email === "carol-sth73@example.com")!.id;
+
+    const pendingWithout = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${pendingStreamId}/messages`,
+      headers: await headersFor(carolSession, carolCsrf),
+    });
+    const pendingWithQ = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${pendingStreamId}/messages?q=OTP`,
+      headers: await headersFor(carolSession, carolCsrf),
+    });
+    expect(pendingWithout.statusCode).toBe(404);
+    expect(pendingWithQ.statusCode).toBe(404);
+    expect(pendingWithQ.body).toBe(pendingWithout.body);
+
+    const accept = await app.inject({
+      method: "POST",
+      url: `/v1/shares/${pendingShareId}/accept`,
+      headers: await headersFor(carolSession, carolCsrf),
+    });
+    expect(accept.statusCode).toBe(200);
+    const revoke = await app.inject({
+      method: "DELETE",
+      url: `/v1/streams/${pendingStreamId}/shares/${pendingShareId}`,
+      headers: await headersFor(aliceSession, aliceCsrf),
+    });
+    expect(revoke.statusCode).toBe(204);
+
+    const revokedWithout = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${pendingStreamId}/messages`,
+      headers: await headersFor(carolSession, carolCsrf),
+    });
+    const revokedWithQ = await app.inject({
+      method: "GET",
+      url: `/v1/streams/${pendingStreamId}/messages?q=OTP`,
+      headers: await headersFor(carolSession, carolCsrf),
+    });
+    expect(revokedWithout.statusCode).toBe(404);
+    expect(revokedWithQ.statusCode).toBe(404);
+    expect(revokedWithQ.body).toBe(revokedWithout.body);
   });
 
   it("after revoke, next reads return uniform 404 including with an old cursor (session and PAT)", async () => {

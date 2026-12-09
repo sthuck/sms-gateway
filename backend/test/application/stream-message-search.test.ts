@@ -5,6 +5,7 @@ import { StreamError } from "../../src/domain/stream/errors.js";
 import type { RateLimitDecision } from "../../src/domain/device/types.js";
 import type { ShareReadRateLimiter } from "../../src/ports/outbound/share-read-rate-limiter.js";
 import type { StreamShare } from "../../src/domain/share/types.js";
+import type { BodyCodec, BodyCodecContext } from "../../src/ports/outbound/body-codec.js";
 import {
   MemoryBodyCodec,
   MemoryShareRepository,
@@ -18,22 +19,52 @@ const DEVICE = "11111111-1111-4111-8111-111111111111";
 const codec = new MemoryBodyCodec();
 
 class AllowAllShareReads implements ShareReadRateLimiter {
+  calls = 0;
   async checkReadAllowed(_viewerId: string): Promise<RateLimitDecision> {
+    this.calls += 1;
     return { allowed: true, limit: 120, remaining: 119, resetSec: 60, retryAfterSec: 0 };
+  }
+}
+
+class CountingBodyCodec implements BodyCodec {
+  decodeCalls = 0;
+  async encode(ctx: BodyCodecContext, plaintext: string): Promise<Uint8Array> {
+    return codec.encode(ctx, plaintext);
+  }
+  async decode(ctx: BodyCodecContext, ciphertext: Uint8Array): Promise<string> {
+    this.decodeCalls += 1;
+    return codec.decode(ctx, ciphertext);
+  }
+}
+
+class SlowBodyCodec implements BodyCodec {
+  constructor(private readonly delayMs: number) {}
+  async encode(ctx: BodyCodecContext, plaintext: string): Promise<Uint8Array> {
+    return codec.encode(ctx, plaintext);
+  }
+  async decode(ctx: BodyCodecContext, ciphertext: Uint8Array): Promise<string> {
+    await new Promise((resolve) => setTimeout(resolve, this.delayMs));
+    return codec.decode(ctx, ciphertext);
   }
 }
 
 function listMessages(
   streams: MemoryStreamRepository,
   shares: MemoryShareRepository = new MemoryShareRepository(),
-  overrides: { maxSearchScan?: number; searchBudgetMs?: number } = {},
+  overrides: {
+    maxSearchScan?: number;
+    searchBudgetMs?: number;
+    bodyCodec?: BodyCodec;
+    shareReadRateLimiter?: ShareReadRateLimiter;
+  } = {},
 ) {
   return new ListStreamMessages({
     streams,
     shares,
-    bodyCodec: codec,
-    shareReadRateLimiter: new AllowAllShareReads(),
-    ...overrides,
+    bodyCodec: overrides.bodyCodec ?? codec,
+    shareReadRateLimiter: overrides.shareReadRateLimiter ?? new AllowAllShareReads(),
+    ...(overrides.maxSearchScan !== undefined ? { maxSearchScan: overrides.maxSearchScan } : {}),
+    ...(overrides.searchBudgetMs !== undefined ? { searchBudgetMs: overrides.searchBudgetMs } : {}),
   });
 }
 
@@ -82,24 +113,29 @@ async function seedMember(
   });
 }
 
-function seedActiveShare(shares: MemoryShareRepository, streamId: string, granteeId: string): void {
+function seedShare(
+  shares: MemoryShareRepository,
+  streamId: string,
+  granteeId: string,
+  status: StreamShare["status"],
+): void {
   shares.seedStreamMeta(streamId, {
     name: "Shared",
     ownerDisplayName: "Owner",
     ownerEmail: "owner@example.com",
   });
   const share: StreamShare = {
-    id: "10000000-0000-4000-8000-000000000001",
+    id: `10000000-0000-4000-8000-${status === "active" ? "000000000001" : status === "pending" ? "000000000002" : "000000000003"}`,
     ownerId: OWNER,
     streamId,
     inviteeEmail: "grantee@example.com",
     granteeId,
-    status: "active",
+    status,
     invitedAt: new Date(),
     expiresAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
-    acceptedAt: new Date(),
-    endedAt: null,
-    endedBy: null,
+    acceptedAt: status === "active" ? new Date() : null,
+    endedAt: status === "revoked" ? new Date() : null,
+    endedBy: status === "revoked" ? OWNER : null,
     lastReadAt: null,
   };
   shares.shares.set(share.id, share);
@@ -114,12 +150,14 @@ describe("ListStreamMessages body search (STH-91)", () => {
       body: "member OTP 111",
       receivedAt: new Date(Date.UTC(2026, 0, 1, 12, 0, 1)),
     });
-    // Same owner, matching body, but never added to stream_membership.
+    // Same owner, matching body, but membership on a different stream only.
+    const otherStreamId = await createOwnedStream(streams, "Other");
     const orphanId = "00000000-0000-4000-8000-000000000099";
-    await codec.encode(
-      { ownerId: OWNER, deviceId: DEVICE, deviceMsgId: "orphan" },
-      "orphan OTP 999",
-    );
+    await seedMember(streams, otherStreamId, {
+      id: orphanId,
+      body: "orphan OTP 999",
+      receivedAt: new Date(Date.UTC(2026, 0, 1, 12, 0, 2)),
+    });
 
     const list = listMessages(streams);
     const result = await list.execute({ ownerId: OWNER, streamId, q: "OTP", limit: 10 });
@@ -164,7 +202,7 @@ describe("ListStreamMessages body search (STH-91)", () => {
     expect(page2.nextCursor).toBeNull();
   });
 
-  it("returns matching members in sequence order with paging", async () => {
+  it("returns matching members in sequence order with a non-null resume cursor on the last page", async () => {
     const streams = new MemoryStreamRepository();
     const streamId = await createOwnedStream(streams);
     for (let i = 0; i < 5; i += 1) {
@@ -196,7 +234,25 @@ describe("ListStreamMessages body search (STH-91)", () => {
       cursor: page1.nextCursor!,
     });
     expect(page2.messages.map((m) => m.body)).toEqual(["needle 4"]);
-    expect(page2.nextCursor).toBeNull();
+    expect(page2.nextCursor).toBeTruthy();
+
+    await seedMember(streams, streamId, {
+      id: "00000000-0000-4000-8000-000000000099",
+      body: "needle late",
+      receivedAt: new Date(Date.UTC(2026, 0, 1, 13, 0, 0)),
+      membershipSeq: 99,
+    });
+
+    const page3 = await list.execute({
+      ownerId: OWNER,
+      streamId,
+      q: "needle",
+      limit: 2,
+      order: "sequence",
+      cursor: page2.nextCursor!,
+    });
+    expect(page3.messages.map((m) => m.body)).toEqual(["needle late"]);
+    expect(page3.nextCursor).toBeTruthy();
   });
 
   it("returns 200 with next_cursor when the scan budget runs out and continues", async () => {
@@ -238,6 +294,47 @@ describe("ListStreamMessages body search (STH-91)", () => {
     expect(pages).toBeGreaterThan(1);
   });
 
+  it("returns 200 with next_cursor when the wall-clock budget expires mid-scan", async () => {
+    const streams = new MemoryStreamRepository();
+    const streamId = await createOwnedStream(streams);
+    // Browse is newest-first: put the only match at the oldest timestamp so it
+    // is scanned last, after the budget trips on the slower newer non-matches.
+    for (let i = 0; i < 6; i += 1) {
+      await seedMember(streams, streamId, {
+        id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+        body: i === 0 ? "needle-late" : `other-${i}`,
+        receivedAt: new Date(Date.UTC(2026, 0, 1, 12, 0, i)),
+      });
+    }
+
+    const list = listMessages(streams, new MemoryShareRepository(), {
+      bodyCodec: new SlowBodyCodec(40),
+      searchBudgetMs: 50,
+      maxSearchScan: 500,
+    });
+    const page1 = await list.execute({ ownerId: OWNER, streamId, q: "needle", limit: 10 });
+    expect(page1.messages.map((m) => m.body)).not.toContain("needle-late");
+    expect(page1.nextCursor).toBeTruthy();
+
+    const found: string[] = [...page1.messages.map((m) => m.body)];
+    let cursor = page1.nextCursor;
+    let pages = 1;
+    while (cursor && !found.includes("needle-late") && pages < 8) {
+      const page = await list.execute({
+        ownerId: OWNER,
+        streamId,
+        q: "needle",
+        limit: 10,
+        cursor,
+      });
+      found.push(...page.messages.map((m) => m.body));
+      cursor = page.nextCursor;
+      pages += 1;
+    }
+    expect(found).toContain("needle-late");
+    expect(pages).toBeGreaterThan(1);
+  });
+
   it("rejects shared grantee with q uniformly (match and no-match)", async () => {
     const streams = new MemoryStreamRepository();
     const shares = new MemoryShareRepository();
@@ -247,7 +344,7 @@ describe("ListStreamMessages body search (STH-91)", () => {
       body: "secret OTP",
       receivedAt: new Date(Date.UTC(2026, 0, 1)),
     });
-    seedActiveShare(shares, streamId, GRANTEE);
+    seedShare(shares, streamId, GRANTEE, "active");
     shares.seedMessages(streamId, [
       {
         id: "00000000-0000-4000-8000-000000000001",
@@ -266,7 +363,12 @@ describe("ListStreamMessages body search (STH-91)", () => {
       },
     ]);
 
-    const list = listMessages(streams, shares);
+    const countingCodec = new CountingBodyCodec();
+    const rateLimiter = new AllowAllShareReads();
+    const list = listMessages(streams, shares, {
+      bodyCodec: countingCodec,
+      shareReadRateLimiter: rateLimiter,
+    });
     const matchErr = await list
       .execute({ ownerId: GRANTEE, streamId, q: "OTP" })
       .then(() => null)
@@ -287,13 +389,36 @@ describe("ListStreamMessages body search (STH-91)", () => {
       status: 400,
     });
     expect((matchErr as StreamError).message).toBe((noMatchErr as StreamError).message);
+    expect(countingCodec.decodeCalls).toBe(0);
+    expect(rateLimiter.calls).toBe(0);
+    expect(shares.auditReads).toEqual([]);
+  });
+
+  it("returns not_found for pending or revoked grantee with q", async () => {
+    const streams = new MemoryStreamRepository();
+    const streamId = await createOwnedStream(streams);
+    await seedMember(streams, streamId, {
+      id: "00000000-0000-4000-8000-000000000001",
+      body: "OTP",
+      receivedAt: new Date(),
+    });
+
+    for (const status of ["pending", "revoked"] as const) {
+      const shares = new MemoryShareRepository();
+      seedShare(shares, streamId, GRANTEE, status);
+      const list = listMessages(streams, shares);
+      await expect(list.execute({ ownerId: GRANTEE, streamId, q: "OTP" })).rejects.toMatchObject({
+        code: "not_found",
+        status: 404,
+      });
+    }
   });
 
   it("allows shared grantee without q", async () => {
     const streams = new MemoryStreamRepository();
     const shares = new MemoryShareRepository();
     const streamId = await createOwnedStream(streams);
-    seedActiveShare(shares, streamId, GRANTEE);
+    seedShare(shares, streamId, GRANTEE, "active");
     shares.seedMessages(streamId, [
       {
         id: "00000000-0000-4000-8000-000000000001",

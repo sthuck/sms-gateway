@@ -2,10 +2,11 @@ import { createLogger } from "./logger.js";
 import { buildMcpApp, loadMcpConfig } from "./adapters/mcp/index.js";
 
 /**
- * MCP server entrypoint (STH-92).
+ * MCP server entrypoint (STH-92 / STH-34).
  *
  * Streamable HTTP at POST /mcp. Auth is owner PAT only: the process forwards
- * Authorization to the REST API and holds no DB access. Real tools are STH-34.
+ * Authorization to the REST API and holds no DB access. Tools:
+ * list_streams, get_stream_messages, search_stream.
  */
 async function main(): Promise<void> {
   const config = loadMcpConfig();
