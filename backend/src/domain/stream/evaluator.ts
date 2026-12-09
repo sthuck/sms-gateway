@@ -1,8 +1,9 @@
 /**
- * Pluggable stream evaluators (STH-24).
+ * Pluggable stream evaluators (STH-24 / STH-29).
  * Rules run first; AI is a later stage behind the same pipeline seam.
  */
 
+import type { PreparedForAi } from "../ai/prepare.js";
 import {
   evaluatePrepared,
   prepareRules,
@@ -18,7 +19,7 @@ export type RuleEvaluator = {
 
 /**
  * Placeholder for Phase 5. Implementations must never log message bodies
- * or sender numbers.
+ * or sender numbers — only `PreparedForAi` (redacted body + sender category).
  */
 export type AiEvalResult = {
   matched: boolean;
@@ -26,7 +27,7 @@ export type AiEvalResult = {
 };
 
 export type AiEvaluator = {
-  evaluate(input: { aiPrompt: string | null; message: MessageView }): Promise<AiEvalResult>;
+  evaluate(input: { aiPrompt: string | null; prepared: PreparedForAi }): Promise<AiEvalResult>;
 };
 
 export type StreamEvalTarget = {
@@ -67,7 +68,10 @@ export class DefaultRuleEvaluator implements RuleEvaluator {
 
 /** Phase 5 placeholder — never matches. */
 export class NoopAiEvaluator implements AiEvaluator {
-  async evaluate(_input: { aiPrompt: string | null; message: MessageView }): Promise<AiEvalResult> {
+  async evaluate(_input: {
+    aiPrompt: string | null;
+    prepared: PreparedForAi;
+  }): Promise<AiEvalResult> {
     return { matched: false, confidence: null };
   }
 }
@@ -76,12 +80,16 @@ export class NoopAiEvaluator implements AiEvaluator {
  * Pipeline: rules first (for `rules` / `hybrid`), then AI candidates
  * (for `ai` / unmatched `hybrid`). `mode: "ai"` skips the rules stage.
  * Empty `rules_json` matches nothing at the rules stage (STH-104).
+ *
+ * `preparedForAi` is null when the sender is opted out — the AI stage is
+ * skipped so the evaluator never sees raw text (STH-29).
  */
 export async function evaluateStreamPipeline(
   stream: StreamEvalTarget,
   message: MessageView,
   ruleEvaluator: RuleEvaluator,
   aiEvaluator: AiEvaluator,
+  preparedForAi: PreparedForAi | null,
 ): Promise<StreamEvalOutcome> {
   try {
     if (stream.mode === "rules" || stream.mode === "hybrid") {
@@ -103,9 +111,12 @@ export async function evaluateStreamPipeline(
     }
 
     if (stream.mode === "ai" || stream.mode === "hybrid") {
+      if (!preparedForAi) {
+        return { kind: "no_match" };
+      }
       const aiResult = await aiEvaluator.evaluate({
         aiPrompt: stream.aiPrompt,
-        message,
+        prepared: preparedForAi,
       });
       if (aiResult.matched) {
         return {

@@ -440,6 +440,8 @@ The per-stream and pending-per-owner caps are a `COUNT` followed by an `INSERT` 
 
 Per-owner cap is a `COUNT` followed by an `INSERT` in one `withOwner` transaction. Before counting, `PgSenderAiOptoutRepository.insert` takes `pg_advisory_xact_lock(hashtextextended('sender-ai-optout:' || owner_id::text, 0))`. Unique `(owner_id, normalized_pattern)` rejects duplicates as `409 conflict`. Cap denial uses `400 ai_optout_limit` (plain validation, not a rate limit). Create/delete write `ai_optout.create` / `ai_optout.delete` audit rows in the same transaction.
 
+HTTP: `/v1/ai-optouts` is **session cookie or OIDC JWT only** (including GET). Owner PATs get `403` on every method — not on `OWNER_PAT_READ_ALLOWLIST`. Default phone region for pattern/sender normalisation is `IL` (STH-111).
+
 ### Devices, ingestion and tokens
 
 | Limit                                          | Value                                              | Enforced in                                                                              |

@@ -190,11 +190,8 @@ export async function buildApp(
     useCases: options.streamUseCases !== undefined ? options.streamUseCases : streamStack.useCases,
   });
 
-  const ingestConfig = options.ingest ?? config.ingest;
-  const aiOptoutStack = buildAiOptoutStack({
-    pool,
-    defaultRegion: ingestConfig.defaultPhoneRegion,
-  });
+  // Opt-out phone normalisation defaults to IL (STH-111), independent of ingest.
+  const aiOptoutStack = buildAiOptoutStack({ pool });
   await app.register(aiOptoutPlugin, {
     useCases:
       options.aiOptoutUseCases !== undefined ? options.aiOptoutUseCases : aiOptoutStack.useCases,

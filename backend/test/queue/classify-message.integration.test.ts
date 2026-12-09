@@ -13,6 +13,10 @@ import {
   startBoss,
 } from "../../src/adapters/queue-pgboss/index.js";
 import { ClassifyMessage } from "../../src/application/use-cases/classify-message.js";
+import { PrepareForClassifier } from "../../src/application/use-cases/prepare-for-classifier.js";
+import { PgSenderAiOptoutRepository } from "../../src/adapters/db-postgres/sender-ai-optout-repository.js";
+import { formatPhoneSender } from "../../src/adapters/phone/index.js";
+import { AI_OPTOUT_DEFAULT_PHONE_REGION } from "../../src/domain/ai/index.js";
 import { DefaultRuleEvaluator, NoopAiEvaluator } from "../../src/domain/stream/index.js";
 import { compileSafeRegex } from "../../src/adapters/re2/index.js";
 import { createLogger } from "../../src/logger.js";
@@ -85,6 +89,11 @@ describe.skipIf(!migratorOk || !appOk)("classify message.created (STH-24, postgr
       ruleEvaluator: new DefaultRuleEvaluator(compileSafeRegex),
       aiEvaluator: new NoopAiEvaluator(),
       notifier,
+      prepareForClassifier: new PrepareForClassifier({
+        optouts: new PgSenderAiOptoutRepository(app),
+        formatPhone: formatPhoneSender,
+        defaultRegion: AI_OPTOUT_DEFAULT_PHONE_REGION,
+      }),
     });
   }, 180_000);
 

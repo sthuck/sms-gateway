@@ -9,11 +9,12 @@ import type { AiOptoutUseCases } from "../adapters/http-fastify/ai-optout-plugin
 import { PgSenderAiOptoutRepository } from "../adapters/db-postgres/sender-ai-optout-repository.js";
 import { formatPhoneSender } from "../adapters/phone/index.js";
 import { systemIdGenerator } from "../adapters/auth-oidc/index.js";
+import { AI_OPTOUT_DEFAULT_PHONE_REGION } from "../domain/ai/index.js";
 import type { FormatPhoneSender } from "../domain/message/types.js";
 
 export type BuildAiOptoutStackOptions = {
   pool: Pool | null;
-  /** Default region for E.164 normalisation (ingest default). */
+  /** Default region for E.164 normalisation (STH-111 → IL). */
   defaultRegion?: string;
   formatPhone?: FormatPhoneSender;
 };
@@ -29,7 +30,7 @@ export function buildAiOptoutStack(options: BuildAiOptoutStackOptions): AiOptout
   }
   const optouts = new PgSenderAiOptoutRepository(options.pool);
   const formatPhone = options.formatPhone ?? formatPhoneSender;
-  const defaultRegion = options.defaultRegion ?? "US";
+  const defaultRegion = options.defaultRegion ?? AI_OPTOUT_DEFAULT_PHONE_REGION;
   const ids = systemIdGenerator;
 
   return {

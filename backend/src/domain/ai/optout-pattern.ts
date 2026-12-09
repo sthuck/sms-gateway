@@ -1,9 +1,10 @@
 /**
- * Sender AI opt-out pattern validation, normalisation, and matching (STH-29).
+ * Sender AI opt-out pattern validation, normalisation, and matching
+ * (STH-29 / STH-111).
  *
  * No user-supplied regex. Exact match on the normalised sender (E.164 for
  * phones, case-insensitive for alphanumeric), optionally with a trailing `*`
- * for prefix match.
+ * for prefix match. Pattern and live sender share one normaliser.
  */
 
 import { containsNul, looksLikePhoneNumber } from "../message/normalise.js";
@@ -16,8 +17,17 @@ export const MAX_AI_OPTOUTS_PER_OWNER = 100;
 /** Max length of the pattern string including optional trailing `*`. */
 export const MAX_AI_OPTOUT_PATTERN_LEN = 65;
 
-/** Allowed characters in the pattern body (before optional trailing `*`). */
-const PATTERN_BODY_RE = /^[A-Za-z0-9+._\-\s()]+$/;
+/** Default region for local phone numbers (IL → 05x matches +972…). */
+export const AI_OPTOUT_DEFAULT_PHONE_REGION = "IL";
+
+/**
+ * Pattern body after Unicode cleanup: letters (incl. Hebrew), digits, and a
+ * small set of punctuation. No bidi/zero-width (stripped earlier).
+ */
+const PATTERN_BODY_RE = /^[\p{L}\p{N}+._\- ()]+$/u;
+
+/** Bidi / RTL / zero-width / BOM format characters stripped before match. */
+const FORMAT_CHARS_RE = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
 
 export type ParsedAiOptoutPattern = {
   /** Owner-entered pattern (trimmed); stored as `sender_pattern`. */
@@ -30,11 +40,21 @@ export type ParsedAiOptoutPattern = {
 export type SenderCategory = "shortcode" | "alphanumeric" | "phone";
 
 /**
+ * Shared Unicode cleanup for patterns and live senders (STH-111):
+ * NFKC → strip bidi/RTL/ZW → collapse whitespace → trim.
+ */
+export function sanitizeSenderText(raw: string): string {
+  const nfkc = raw.normalize("NFKC");
+  const stripped = nfkc.replace(FORMAT_CHARS_RE, "");
+  return stripped.replace(/\s+/g, " ").trim();
+}
+
+/**
  * Categorise a stored/normalised sender for classifier metadata.
  * Never returns the raw sender.
  */
 export function categorizeSender(sender: string): SenderCategory {
-  const trimmed = sender.trim();
+  const trimmed = sanitizeSenderText(sender);
   if (looksLikePhoneNumber(trimmed) || /^\+\d{6,15}$/.test(trimmed)) {
     return "phone";
   }
@@ -45,24 +65,70 @@ export function categorizeSender(sender: string): SenderCategory {
   return "alphanumeric";
 }
 
-function normalizeAlphanumeric(value: string): string {
-  return value.trim().toLowerCase();
+function digitsAndPlus(value: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i]!;
+    const code = value.charCodeAt(i);
+    if (ch === "+" || (code >= 48 && code <= 57)) out += ch;
+  }
+  return out;
 }
 
-function normalizePhoneOrAlnum(
+/**
+ * Digit-led or `+`-led strings are phone-shaped for opt-out purposes,
+ * including short local prefixes like `050` (STH-111).
+ */
+export function isPhoneShaped(value: string): boolean {
+  const compact = digitsAndPlus(value.replace(/[\s().-]/g, ""));
+  if (compact.startsWith("+")) return compact.length >= 2 && /^\+\d+$/.test(compact);
+  return /^\d{2,}$/.test(compact);
+}
+
+/**
+ * Normalise a phone-shaped string toward E.164 for the given region.
+ * IL local `0…` → `+972…` when libphonenumber cannot parse a short prefix.
+ */
+export function normalizePhoneShaped(
   raw: string,
   defaultRegion: string,
   formatPhone: FormatPhoneSender,
 ): string {
-  const trimmed = raw.trim();
-  if (!looksLikePhoneNumber(trimmed)) {
-    return normalizeAlphanumeric(trimmed);
-  }
-  const formatted = formatPhone(trimmed, defaultRegion);
+  const cleaned = sanitizeSenderText(raw);
+  const formatted = formatPhone(cleaned, defaultRegion);
   if (formatted) return formatted;
-  // Keep digit/`+` form lower-stable for prefix matching when parse fails.
-  const compact = trimmed.replace(/[\s().-]/g, "");
-  return compact.startsWith("+") ? compact : normalizeAlphanumeric(trimmed);
+
+  const compact = digitsAndPlus(cleaned.replace(/[\s().-]/g, ""));
+  if (compact.startsWith("+")) return compact;
+
+  if (defaultRegion === "IL" && compact.startsWith("0") && compact.length >= 2) {
+    return `+972${compact.slice(1)}`;
+  }
+
+  // Last resort: try formatting the digit string alone.
+  const retry = formatPhone(compact, defaultRegion);
+  if (retry) return retry;
+  return compact;
+}
+
+function normalizeAlphanumeric(value: string): string {
+  return sanitizeSenderText(value).toLowerCase();
+}
+
+/**
+ * One normaliser for patterns and live senders (STH-111).
+ */
+export function normalizeForOptoutMatch(
+  raw: string,
+  defaultRegion: string,
+  formatPhone: FormatPhoneSender,
+): string {
+  const cleaned = sanitizeSenderText(raw);
+  if (cleaned.length === 0) return "";
+  if (isPhoneShaped(cleaned) || looksLikePhoneNumber(cleaned)) {
+    return normalizePhoneShaped(cleaned, defaultRegion, formatPhone);
+  }
+  return normalizeAlphanumeric(cleaned);
 }
 
 /**
@@ -84,13 +150,14 @@ export function parseAiOptoutPattern(
       errors: [{ path: "pattern", message: "pattern must not contain NUL" }],
     });
   }
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
+
+  const display = sanitizeSenderText(raw);
+  if (display.length === 0) {
     throw new AiOptoutError("invalid_request", 400, "Invalid pattern", {
       errors: [{ path: "pattern", message: "pattern is required" }],
     });
   }
-  if (trimmed.length > MAX_AI_OPTOUT_PATTERN_LEN) {
+  if (display.length > MAX_AI_OPTOUT_PATTERN_LEN) {
     throw new AiOptoutError("invalid_request", 400, "Invalid pattern", {
       errors: [
         {
@@ -101,8 +168,8 @@ export function parseAiOptoutPattern(
     });
   }
 
-  const prefix = trimmed.endsWith("*");
-  const body = prefix ? trimmed.slice(0, -1).trimEnd() : trimmed;
+  const prefix = display.endsWith("*");
+  const body = prefix ? display.slice(0, -1).trimEnd() : display;
   if (body.length === 0) {
     throw new AiOptoutError("invalid_request", 400, "Invalid pattern", {
       errors: [{ path: "pattern", message: "pattern must not be only '*'" }],
@@ -114,23 +181,14 @@ export function parseAiOptoutPattern(
         {
           path: "pattern",
           message:
-            "pattern may contain letters, digits, +, ., _, -, spaces, parentheses, and an optional trailing *",
+            "pattern may contain letters (including Hebrew), digits, +, ., _, -, spaces, parentheses, and an optional trailing *",
         },
       ],
     });
   }
 
-  // Phone prefix patterns: keep leading + / digits; do not require a full E.164 parse.
-  let normalizedBody: string;
-  if (prefix && looksLikePhoneNumber(body)) {
-    const compact = body.replace(/[\s().-]/g, "");
-    normalizedBody = compact.startsWith("+")
-      ? compact
-      : (formatPhone(body, defaultRegion) ?? compact);
-  } else {
-    normalizedBody = normalizePhoneOrAlnum(body, defaultRegion, formatPhone);
-  }
-
+  // Digit-led / + prefixes (e.g. `050*`) use the phone normaliser (STH-111).
+  const normalizedBody = normalizeForOptoutMatch(body, defaultRegion, formatPhone);
   if (normalizedBody.length === 0) {
     throw new AiOptoutError("invalid_request", 400, "Invalid pattern", {
       errors: [{ path: "pattern", message: "pattern is invalid" }],
@@ -138,22 +196,21 @@ export function parseAiOptoutPattern(
   }
 
   return {
-    pattern: trimmed,
+    pattern: display,
     normalized: prefix ? `${normalizedBody}*` : normalizedBody,
     prefix,
   };
 }
 
 /**
- * Normalise a live message sender the same way ingest does for phones /
- * alphanumeric, for opt-out matching.
+ * Normalise a live message sender with the same pipeline as patterns.
  */
 export function normalizeSenderForOptoutMatch(
   sender: string,
   defaultRegion: string,
   formatPhone: FormatPhoneSender,
 ): string {
-  return normalizePhoneOrAlnum(sender, defaultRegion, formatPhone);
+  return normalizeForOptoutMatch(sender, defaultRegion, formatPhone);
 }
 
 /**
@@ -163,16 +220,12 @@ export function senderMatchesOptout(normalizedSender: string, normalizedPattern:
   if (normalizedPattern.endsWith("*")) {
     const prefix = normalizedPattern.slice(0, -1);
     if (prefix.length === 0) return false;
-    // Phone prefixes stay case-sensitive (`+`); alphanumeric already lowercased.
     if (prefix.startsWith("+") || /^\d/.test(prefix)) {
       return normalizedSender.startsWith(prefix);
     }
-    return normalizedSender.toLowerCase().startsWith(prefix.toLowerCase());
+    return normalizedSender.startsWith(prefix);
   }
-  if (normalizedPattern.startsWith("+") || looksLikePhoneNumber(normalizedPattern)) {
-    return normalizedSender === normalizedPattern;
-  }
-  return normalizedSender.toLowerCase() === normalizedPattern.toLowerCase();
+  return normalizedSender === normalizedPattern;
 }
 
 export function anyOptoutMatches(

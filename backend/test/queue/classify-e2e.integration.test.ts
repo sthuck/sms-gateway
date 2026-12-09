@@ -16,6 +16,10 @@ import {
   startBoss,
 } from "../../src/adapters/queue-pgboss/index.js";
 import { ClassifyMessage } from "../../src/application/use-cases/classify-message.js";
+import { PrepareForClassifier } from "../../src/application/use-cases/prepare-for-classifier.js";
+import { PgSenderAiOptoutRepository } from "../../src/adapters/db-postgres/sender-ai-optout-repository.js";
+import { formatPhoneSender } from "../../src/adapters/phone/index.js";
+import { AI_OPTOUT_DEFAULT_PHONE_REGION } from "../../src/domain/ai/index.js";
 import { DefaultRuleEvaluator, NoopAiEvaluator } from "../../src/domain/stream/index.js";
 import { compileSafeRegex } from "../../src/adapters/re2/index.js";
 import { PgMessageRepository } from "../../src/adapters/db-postgres/message-repository.js";
@@ -77,6 +81,11 @@ describe.skipIf(!migratorOk)("classify e2e via device API (STH-24)", () => {
       ruleEvaluator: new DefaultRuleEvaluator(compileSafeRegex),
       aiEvaluator: new NoopAiEvaluator(),
       notifier: new NoopMembershipNotifier(),
+      prepareForClassifier: new PrepareForClassifier({
+        optouts: new PgSenderAiOptoutRepository(appPool),
+        formatPhone: formatPhoneSender,
+        defaultRegion: AI_OPTOUT_DEFAULT_PHONE_REGION,
+      }),
     });
     await registerOwnerHandler(
       boss,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { toPreparedForAi } from "../../src/domain/ai/index.js";
 import {
   DefaultRuleEvaluator,
   NoopAiEvaluator,
@@ -34,12 +35,25 @@ function stream(overrides: Partial<StreamEvalTarget> = {}): StreamEvalTarget {
   };
 }
 
+function prepared() {
+  return toPreparedForAi({
+    redactedBody: "Your OTP is [OTP]",
+    senderCategory: "phone",
+  });
+}
+
 describe("stream evaluation pipeline (STH-24)", () => {
   const rules = new DefaultRuleEvaluator(compileSafeRegex);
   const ai = new NoopAiEvaluator();
 
   it("rules mode matches and records stream_version", async () => {
-    const outcome = await evaluateStreamPipeline(stream({ version: 7 }), msg(), rules, ai);
+    const outcome = await evaluateStreamPipeline(
+      stream({ version: 7 }),
+      msg(),
+      rules,
+      ai,
+      prepared(),
+    );
     expect(outcome).toEqual({
       kind: "match",
       match: {
@@ -64,6 +78,7 @@ describe("stream evaluation pipeline (STH-24)", () => {
       msg(),
       rules,
       countingAi,
+      prepared(),
     );
     expect(outcome.kind).toBe("no_match");
     expect(aiCalls).toBe(0);
@@ -72,8 +87,10 @@ describe("stream evaluation pipeline (STH-24)", () => {
   it("ai mode skips rules stage and uses AI even with empty rules", async () => {
     let aiCalls = 0;
     const countingAi: AiEvaluator = {
-      async evaluate() {
+      async evaluate(input) {
         aiCalls += 1;
+        expect(input.prepared.redactedBody).toContain("[OTP]");
+        expect(input.prepared.senderCategory).toBe("phone");
         return { matched: true, confidence: 0.5 };
       },
     };
@@ -82,6 +99,7 @@ describe("stream evaluation pipeline (STH-24)", () => {
       msg(),
       rules,
       countingAi,
+      prepared(),
     );
     expect(aiCalls).toBe(1);
     expect(outcome).toEqual({
@@ -95,12 +113,32 @@ describe("stream evaluation pipeline (STH-24)", () => {
     });
   });
 
+  it("ai mode with null prepared (opt-out) never calls AI", async () => {
+    let aiCalls = 0;
+    const countingAi: AiEvaluator = {
+      async evaluate() {
+        aiCalls += 1;
+        return { matched: true, confidence: 1 };
+      },
+    };
+    const outcome = await evaluateStreamPipeline(
+      stream({ mode: "ai", rulesJson: [] }),
+      msg(),
+      rules,
+      countingAi,
+      null,
+    );
+    expect(aiCalls).toBe(0);
+    expect(outcome.kind).toBe("no_match");
+  });
+
   it("ai mode with noop AI never matches even with empty rules", async () => {
     const outcome = await evaluateStreamPipeline(
       stream({ mode: "ai", rulesJson: [] }),
       msg(),
       rules,
       ai,
+      prepared(),
     );
     expect(outcome.kind).toBe("no_match");
   });
@@ -118,6 +156,7 @@ describe("stream evaluation pipeline (STH-24)", () => {
       msg(),
       rules,
       countingAi,
+      prepared(),
     );
     expect(outcome.kind).toBe("match");
     if (outcome.kind === "match") {
@@ -143,6 +182,7 @@ describe("stream evaluation pipeline (STH-24)", () => {
       msg(),
       rules,
       countingAi,
+      prepared(),
     );
     expect(aiCalls).toBe(1);
     expect(outcome.kind).toBe("no_match");
@@ -175,6 +215,7 @@ describe("stream evaluation pipeline (STH-24)", () => {
       msg(),
       rules,
       throwingAi,
+      prepared(),
     );
     expect(outcome).toEqual({ kind: "error", reason: "evaluator_failed" });
   });

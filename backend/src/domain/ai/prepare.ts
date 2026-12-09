@@ -6,6 +6,30 @@
 import { categorizeSender, type SenderCategory } from "./optout-pattern.js";
 import { redactForClassifier } from "./redact.js";
 
+const PREPARED_FOR_AI = Symbol("PreparedForAi");
+
+/**
+ * Opaque prepared classifier payload. Construct only via `toPreparedForAi`
+ * / `prepareForClassifier` so `AiEvaluator` cannot accept a raw body/sender
+ * (compile-time brand — STH-29 DMA).
+ */
+export type PreparedForAi = {
+  readonly redactedBody: string;
+  readonly senderCategory: SenderCategory;
+  readonly [PREPARED_FOR_AI]: true;
+};
+
+export function toPreparedForAi(input: {
+  redactedBody: string;
+  senderCategory: SenderCategory;
+}): PreparedForAi {
+  return {
+    redactedBody: input.redactedBody,
+    senderCategory: input.senderCategory,
+    [PREPARED_FOR_AI]: true,
+  };
+}
+
 export type PrepareForClassifierSkip = {
   action: "skip";
   reason: "sender_optout";
@@ -13,8 +37,7 @@ export type PrepareForClassifierSkip = {
 
 export type PrepareForClassifierReady = {
   action: "classify";
-  redactedBody: string;
-  senderCategory: SenderCategory;
+  prepared: PreparedForAi;
 };
 
 export type PrepareForClassifierResult = PrepareForClassifierSkip | PrepareForClassifierReady;
@@ -33,7 +56,9 @@ export function prepareForClassifier(input: {
   }
   return {
     action: "classify",
-    redactedBody: redactForClassifier(input.body),
-    senderCategory: categorizeSender(input.sender),
+    prepared: toPreparedForAi({
+      redactedBody: redactForClassifier(input.body),
+      senderCategory: categorizeSender(input.sender),
+    }),
   };
 }

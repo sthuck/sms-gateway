@@ -3,6 +3,7 @@ import {
   normalizeSenderForOptoutMatch,
   prepareForClassifier as preparePure,
   type PrepareForClassifierResult,
+  type PreparedForAi,
 } from "../../domain/ai/index.js";
 import type { FormatPhoneSender } from "../../domain/message/types.js";
 import { InfrastructureError, isInfrastructureError } from "../../domain/errors.js";
@@ -24,7 +25,7 @@ export type PrepareForClassifierDeps = {
 
 /**
  * Pipeline gate (STH-29): load owner opt-outs, skip when the sender matches,
- * otherwise return redacted text + sender category. The classifier is never
+ * otherwise return branded prepared input. The classifier is never
  * called from this use case — callers must honour `action: "skip"`.
  */
 export class PrepareForClassifier {
@@ -74,7 +75,7 @@ export type RunClassifierGatedInput = {
 
 export type RunClassifierGatedResult =
   | { outcome: "skipped"; reason: "sender_optout" }
-  | { outcome: "classified"; result: AiEvalResult; redactedBody: string };
+  | { outcome: "classified"; result: AiEvalResult; prepared: PreparedForAi };
 
 /**
  * Honour prepareForClassifier then call the classifier client only when allowed.
@@ -96,20 +97,20 @@ export class RunClassifierGated {
 
     this.deps.logClassifierInput?.({
       ownerId: input.ownerId,
-      redactedBody: prepared.redactedBody,
-      senderCategory: prepared.senderCategory,
+      redactedBody: prepared.prepared.redactedBody,
+      senderCategory: prepared.prepared.senderCategory,
     });
 
     const result = await this.deps.client.classify({
-      redactedBody: prepared.redactedBody,
-      senderCategory: prepared.senderCategory,
+      redactedBody: prepared.prepared.redactedBody,
+      senderCategory: prepared.prepared.senderCategory,
       aiPrompt: input.aiPrompt,
     });
 
     return {
       outcome: "classified",
       result,
-      redactedBody: prepared.redactedBody,
+      prepared: prepared.prepared,
     };
   }
 }

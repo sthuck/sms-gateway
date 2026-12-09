@@ -1368,11 +1368,14 @@ paths:
         regex: exact match on the normalised form, or prefix match when the
         pattern ends with `*`.
 
+        **Auth: session cookie or OIDC JWT only** (same as `/v1/tokens`).
+        Owner PATs (`smsg_pat_…`) are rejected with `403 forbidden` on every
+        method, including GET — opt-outs are privacy metadata, not agent reads.
+
         Duplicate normalised patterns → `409 conflict` with
         `errors: [{ path: "pattern", … }]`. Cap of 100 patterns per owner →
         `400 ai_optout_limit`. Invalid characters/length → `400 invalid_request`
         with field errors. Audit: `ai_optout.create` in the same transaction.
-        PATs cannot create opt-outs (`403`).
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -1437,8 +1440,9 @@ paths:
       tags: [AiOptouts]
       summary: List sender AI opt-out patterns
       description: |
-        Returns the caller's opt-outs (newest first). PATs cannot list
-        opt-outs (`403`). Shared-stream grantees see none (owner-scoped).
+        Returns the caller's opt-outs (newest first). **Session/JWT only** —
+        owner PATs receive `403 forbidden` (GET is not on the PAT allow-list).
+        Shared-stream grantees see none (owner-scoped).
       security:
         - sessionCookie: []
         - bearerJwt: []
@@ -1463,8 +1467,8 @@ paths:
       summary: Delete a sender AI opt-out
       description: |
         Missing or another owner's id returns uniform `404`. Audit:
-        `ai_optout.delete` in the same transaction as the delete. PATs
-        cannot delete opt-outs (`403`).
+        `ai_optout.delete` in the same transaction as the delete.
+        **Session/JWT only** — owner PATs receive `403 forbidden`.
       security:
         - sessionCookie: []
         - bearerJwt: []

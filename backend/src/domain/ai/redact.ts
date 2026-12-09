@@ -1,8 +1,10 @@
 /**
- * Pure SMS body redaction for AI classifier inputs (STH-29).
+ * Pure SMS body redaction for AI classifier inputs (STH-29 / STH-110).
  *
  * Replaces OTPs, card/PAN numbers, IBANs, long digit runs, and emails with
- * typed placeholders. Deterministic and linear-time (no backtracking traps).
+ * typed placeholders. Deterministic and linear-time (bounded quantifiers;
+ * no backtracking traps). Always scans the whole body — never appends an
+ * unscanned tail (fail-closed).
  *
  * STH-72 (shared-message masking) was canceled; this is the single redaction
  * module — extend here rather than adding a second one.
@@ -18,14 +20,21 @@ export const REDACT_PLACEHOLDERS = {
 
 export type RedactPlaceholder = (typeof REDACT_PLACEHOLDERS)[keyof typeof REDACT_PLACEHOLDERS];
 
-/** Max haystack length for redaction; longer input is truncated for scanning then restored. */
+/**
+ * Expected max body size (matches ingest code-point cap). Redaction always
+ * scans the full string — there is no unscanned tail (STH-110 fail-closed).
+ * Kept as a documented bound for tests / callers.
+ */
 export const REDACT_MAX_INPUT_CHARS = 32_768;
 
 const OTP_KEYWORD_RE =
   /(?:\b(?:codes?|otp|otps|pins?|passcodes?|passwords?|verification|verifications|auth(?:entication)?|security|one[\s-]?time|2fa|totp|hotp)\b|קוד(?:\s*אימות)?|סיסמ(?:ה|ת)(?:\s*חד\s*פעמי(?:ת)?)?|אימות|חד\s*פעמי(?:ת)?)/giu;
 
-/** ASCII email local@domain — character-class only, linear. */
-const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}/g;
+/**
+ * Bounded email — local ≤64, domain labels ≤255 total domain part, TLD 2–24.
+ * No unbounded `+` before `@` (avoids quadratic restart — STH-29 review).
+ */
+const EMAIL_RE = /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,24}/g;
 
 /** Card-like digit groups with spaces or dashes (13–19 digits total). */
 const CARD_CANDIDATE_RE = /(?<![A-Za-z0-9])(?:\d[ -]*?){13,19}(?!\d)/g;
@@ -197,7 +206,6 @@ function collectKeywordWindows(text: string): Array<{ start: number; end: number
     const start = Math.max(0, m.index - 48);
     const end = Math.min(text.length, m.index + m[0]!.length + 48);
     windows.push({ start, end });
-    // Avoid zero-length loops on unicode edge cases.
     if (m[0]!.length === 0) OTP_KEYWORD_RE.lastIndex += 1;
   }
   return windows;
@@ -254,7 +262,6 @@ function collectIbanSpans(text: string, spans: Span[]): void {
     if (expected !== undefined) {
       if (compact.length < expected) continue;
       if (compact.length > expected) {
-        // Walk original text to the end index of `expected` alnum chars.
         let alnum = 0;
         candidateEnd = start;
         for (let j = start; j < end; j += 1) {
@@ -313,7 +320,6 @@ function collectSpans(text: string): Span[] {
   while ((m = OTP_CANDIDATE_RE.exec(text)) !== null) {
     const digits = digitsOnly(m[0]!);
     if (digits.length < 4 || digits.length > 8) continue;
-    // Skip card-length leftovers already claimed; OTPs are 4–8 only.
     if (!inAnyWindow(m.index, m.index + m[0]!.length, keywordWindows)) continue;
     addSpan(spans, {
       start: m.index,
@@ -351,14 +357,10 @@ function applySpans(text: string, spans: Span[]): string {
 
 /**
  * Redact sensitive tokens from an SMS body for classifier input.
- * Pure and deterministic. Linear-time regexes only.
+ * Pure and deterministic. Always scans the entire body (STH-110 fail-closed:
+ * never returns an unscanned suffix).
  */
 export function redactForClassifier(body: string): string {
   if (body.length === 0) return body;
-  const text = body.length > REDACT_MAX_INPUT_CHARS ? body.slice(0, REDACT_MAX_INPUT_CHARS) : body;
-  const redacted = applySpans(text, collectSpans(text));
-  if (body.length > REDACT_MAX_INPUT_CHARS) {
-    return redacted + body.slice(REDACT_MAX_INPUT_CHARS);
-  }
-  return redacted;
+  return applySpans(body, collectSpans(body));
 }

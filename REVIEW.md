@@ -532,3 +532,17 @@ Source: [PR #31 review](https://github.com/sthuck/sms-gateway/pull/31). HIGH STH
 | 2026-12-09 | Backend | MCP Origin 403 | minor | Origin rejections (403) aren't counted by any limiter. | Leave as-is (deferred). |
 | 2026-12-09 | Backend | `isCatchAllCidr` exact-string match | minor | Catch-all TRUST_PROXY check matched only `0.0.0.0/0` and `::/0`, so `::0/0` / `10.0.0.0/0` slipped through. | **Resolved in STH-94:** parse with `ipaddr.js`; reject prefix `/0`, bare `0.0.0.0`/`::`, and invalid entries at startup; table tests. |
 | 2026-12-09 | Backend | failed PAT probe rate-limit bucket | minor | Failed PAT probe must not create a per-token bucket (#31 minor 4). | **Resolved in STH-94 case 7:** dedicated limiter asserts size stays 0 after failed probe. |
+
+## 2026-12-09 — STH-29 AI redaction / opt-outs PR #36 deferred
+
+Source: [PR #36 review 6264517731](https://github.com/sthuck/sms-gateway/pull/36#pullrequestreview-6264517731). HIGHs STH-110 / STH-111 and DMA MEDIUMs (gate wiring, EMAIL_RE, recall secret-absent, session/JWT-only PAT, fail-closed redaction) fixed in the follow-up push. Rows below stay deferred.
+
+| Date | Area | Location | Severity | Description | Suggestion |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-09 | Backend | `sender-ai-optout-repository` create/delete | medium | No `audit_log` assertion or rollback test proving `ai_optout.create` / `ai_optout.delete` land in the same transaction as the state change (Self-check (c)). | Add API/DB tests that assert audit rows on success and that a forced audit failure rolls back the insert/delete. |
+| 2026-12-09 | Backend | `PgSenderAiOptoutRepository.insert` advisory lock | medium | Cap uses `pg_advisory_xact_lock` before COUNT+INSERT, but there is no concurrent-insert test proving two owners or two racing creates serialize (Self-check (f)). | Hold one connection's advisory lock open and assert a second insert either waits or respects the cap; mirror the invite-caps concurrency pattern. |
+| 2026-12-09 | Backend | `ai-optout-routes.ts` zod `max(65)` | minor | Zod max runs before the use case trims, so patterns with leading/trailing whitespace can be rejected slightly more strictly than the domain rule. | Trim in the route before zod, or document the stricter HTTP boundary. |
+| 2026-12-09 | Backend | `schema-equivalence.mjs` / `catalog-equivalence.test.ts` | minor | The post-baseline allow-list regex for new columns is duplicated in two places (caused the STH-109 miss). | Share one definition so allow-list updates cannot drift. |
+| 2026-12-09 | Docs | `user-api.yaml` DELETE 404 | minor | DELETE `/v1/ai-optouts/{id}` reuses `NotFound`, whose wording mentions stream/share routes. | Add an opt-out-specific 404 example or soften the shared `NotFound` text. |
+| 2026-12-09 | Backend | `/v1/ai-optouts` rate limits | info | No per-IP/owner rate limits on POST/DELETE/GET; the 100-cap bounds table growth. Deferred with Aviad's rate-limit hold. | Add limits when rate-limit work resumes. |
+| 2026-12-09 | Backend | Redaction heuristic gaps | info | Card separators are only space/dash (NBSP/dot/slash can leak); lookbehinds miss values glued to letters; OTP only within ±48 of a keyword; no alphanumeric codes/CVV. Recall metric now asserts secret absence. | Extend scanners in a follow-up if product needs broader recall. |

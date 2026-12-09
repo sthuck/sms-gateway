@@ -263,6 +263,24 @@ describe.skipIf(!migratorOk)("AI sender opt-outs API (STH-29)", () => {
       headers: { authorization: `Bearer ${alicePat}` },
     });
     expectAuthProblem(userApi, "/v1/ai-optouts", "get", patList, 403);
+
+    const patPost = await app.inject({
+      method: "POST",
+      url: "/v1/ai-optouts",
+      headers: {
+        authorization: `Bearer ${alicePat}`,
+        "content-type": "application/json",
+      },
+      payload: { pattern: "PatBlocked*" },
+    });
+    expectAuthProblem(userApi, "/v1/ai-optouts", "post", patPost, 403);
+
+    const patDelete = await app.inject({
+      method: "DELETE",
+      url: "/v1/ai-optouts/11111111-1111-4111-8111-111111111111",
+      headers: { authorization: `Bearer ${alicePat}` },
+    });
+    expectAuthProblem(userApi, "/v1/ai-optouts/{id}", "delete", patDelete, 403);
   });
 
   it("enforces per-owner max with ai_optout_limit (max and max+1)", async () => {

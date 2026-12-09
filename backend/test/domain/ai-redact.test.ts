@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  REDACT_MAX_INPUT_CHARS,
   REDACT_PLACEHOLDERS,
   ibanValid,
   luhnValid,
@@ -10,7 +11,11 @@ import { REDACTION_CORPUS, type CorpusSample } from "./ai-redact-corpus.js";
 function assertPositive(sample: CorpusSample): boolean {
   const out = redactForClassifier(sample.text);
   if (!sample.expect || sample.expect.length === 0) return false;
-  return sample.expect.every((p) => out.includes(p));
+  if (!sample.expect.every((p) => out.includes(p))) return false;
+  // STH-29 review: recall must assert the original secret is ABSENT, not only
+  // that a placeholder appeared (placeholder-only metrics fail-open).
+  if (!sample.secrets || sample.secrets.length === 0) return false;
+  return sample.secrets.every((secret) => !out.includes(secret));
 }
 
 describe("redactForClassifier", () => {
@@ -59,6 +64,41 @@ describe("redactForClassifier", () => {
     expect(out.length).toBeGreaterThan(0);
   });
 
+  it("EMAIL_RE stays linear on long runs without @ (no quadratic backtracking)", () => {
+    // Former EMAIL_RE used unbounded [A-Za-z0-9._%+-]+ before @; a 32k letter
+    // body with no @ forced quadratic restarts. Bound quantifiers → near-linear.
+    const adversarial = `${"a".repeat(32_768)} code 123456`;
+    const started = performance.now();
+    const out = redactForClassifier(adversarial);
+    const elapsed = performance.now() - started;
+    expect(elapsed).toBeLessThan(500);
+    expect(out).toContain("code");
+  });
+
+  it("fail-closed: secrets past REDACT_MAX_INPUT_CHARS are still redacted (STH-110)", () => {
+    const secret = "4111111111111111";
+    const prefix = "x".repeat(REDACT_MAX_INPUT_CHARS);
+    const body = `${prefix} card ${secret} charged`;
+    expect(body.length).toBeGreaterThan(REDACT_MAX_INPUT_CHARS);
+    const out = redactForClassifier(body);
+    expect(out).not.toContain(secret);
+    expect(out).toContain(REDACT_PLACEHOLDERS.card);
+    // Never appends an unscanned raw tail.
+    expect(out.endsWith(secret)).toBe(false);
+  });
+
+  it("fail-closed: astral-heavy bodies still redact secrets after the code-point cap", () => {
+    // Ingest caps by code points; UTF-16 length can exceed REDACT_MAX_INPUT_CHARS.
+    const emoji = "😀"; // one code point, two UTF-16 units
+    const secret = "482913";
+    const body = `${emoji.repeat(20_000)} OTP is ${secret}`;
+    expect([...body].length).toBeLessThanOrEqual(32_768 + 20);
+    expect(body.length).toBeGreaterThan(REDACT_MAX_INPUT_CHARS);
+    const out = redactForClassifier(body);
+    expect(out).not.toContain(secret);
+    expect(out).toContain(REDACT_PLACEHOLDERS.otp);
+  });
+
   it("luhnValid rejects non-cards", () => {
     expect(luhnValid("4111111111111111")).toBe(true);
     expect(luhnValid("4111111111111112")).toBe(false);
@@ -71,7 +111,7 @@ describe("redaction corpus (STH-29)", () => {
     expect(REDACTION_CORPUS.length).toBeGreaterThanOrEqual(100);
   });
 
-  it("achieves >=99% recall for OTP and card positives", () => {
+  it("achieves >=99% recall for OTP and card positives (secret ABSENT)", () => {
     const otpSamples = REDACTION_CORPUS.filter((s) => s.kind === "otp");
     const cardSamples = REDACTION_CORPUS.filter((s) => s.kind === "card");
     expect(otpSamples.length).toBeGreaterThan(40);
@@ -82,7 +122,6 @@ describe("redaction corpus (STH-29)", () => {
     const otpRecall = otpHits / otpSamples.length;
     const cardRecall = cardHits / cardSamples.length;
 
-    // Surfaced in PR body as precision/recall notes.
     console.log(
       JSON.stringify({
         corpusSize: REDACTION_CORPUS.length,
@@ -108,19 +147,15 @@ describe("redaction corpus (STH-29)", () => {
       };
     }
 
-    // Precision proxy over labelled positives: required placeholder present.
     let truePos = 0;
     let falseNeg = 0;
     for (const sample of REDACTION_CORPUS) {
       if (!sample.expect) continue;
-      const out = redactForClassifier(sample.text);
-      const ok = sample.expect.every((p) => out.includes(p));
-      if (ok) truePos += 1;
+      if (assertPositive(sample)) truePos += 1;
       else falseNeg += 1;
     }
     const precisionProxy = truePos / (truePos + falseNeg);
 
-    // Negatives that accidentally gained a sensitive placeholder.
     const negatives = REDACTION_CORPUS.filter((s) => s.kind.startsWith("negative_"));
     let negFalsePos = 0;
     for (const sample of negatives) {
