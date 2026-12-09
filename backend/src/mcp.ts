@@ -1,34 +1,59 @@
-import { loadConfig } from "./config.js";
 import { createLogger } from "./logger.js";
+import { buildMcpApp, loadMcpConfig } from "./adapters/mcp/index.js";
 
 /**
- * MCP server entrypoint stub.
+ * MCP server entrypoint (STH-92).
  *
- * Future work: expose stream read tools via the official MCP TypeScript
- * SDK with scoped auth. No tools or transport yet.
+ * Streamable HTTP at POST /mcp. Auth is owner PAT only: the process forwards
+ * Authorization to the REST API and holds no DB access. Real tools are STH-34.
  */
 async function main(): Promise<void> {
-  const config = loadConfig();
+  const config = loadMcpConfig();
   const log = createLogger(config.LOG_LEVEL);
+  const app = await buildMcpApp(config);
+
+  await app.listen({ host: config.HOST, port: config.PORT });
 
   log.info(
     {
       role: "mcp",
       nodeEnv: config.NODE_ENV,
+      host: config.HOST,
+      port: config.PORT,
+      publicUrl: config.mcpPublicUrl,
+      apiInternalUrl: config.apiInternalUrl,
+      allowedOriginCount: config.allowedOrigins.length,
     },
-    "mcp stub started; SDK wiring not implemented yet",
+    "mcp listening",
   );
 
-  const shutdown = (signal: string) => {
-    log.info({ signal }, "mcp stub shutting down");
+  let shuttingDown = false;
+  const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    log.info({ signal }, "mcp shutting down");
+    try {
+      await app.close();
+    } catch (err) {
+      log.error(
+        { err: err instanceof Error ? err.message : "shutdown_error" },
+        "mcp shutdown error",
+      );
+    }
     process.exit(0);
   };
-  process.on("SIGINT", () => shutdown("SIGINT"));
-  process.on("SIGTERM", () => shutdown("SIGTERM"));
 
-  await new Promise(() => {
-    /* run until signal */
+  process.on("SIGINT", () => {
+    void shutdown("SIGINT");
+  });
+  process.on("SIGTERM", () => {
+    void shutdown("SIGTERM");
   });
 }
 
-void main();
+void main().catch((err: unknown) => {
+  // Startup failures only — never log env blobs that might contain secrets.
+  const message = err instanceof Error ? err.message : "mcp_start_failed";
+  console.error(JSON.stringify({ level: "error", msg: "mcp failed to start", err: message }));
+  process.exit(1);
+});

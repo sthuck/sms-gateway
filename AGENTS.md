@@ -11,11 +11,11 @@ SMS Gateway forwards incoming SMS from an Android app to a self-hosted backend w
 (Note: the root `README.md` still reflects early skeleton status; rely on the code and docs below.)
 
 - **Implemented:**
-  - **Backend (`backend/`):** Fastify 5 API (Node 22, ESM TypeScript), Postgres 16 + Drizzle ORM migrations + `FORCE RLS`, OIDC/MFA browser sessions + Bearer JWTs, read-only owner PATs (`smsg_pat_…`, default-deny), device pairing + ES256 signed requests + Postgres replay cache & rate limits, batch SMS ingestion (`POST /v1/messages:batch`), per-user AES-256-GCM envelope encryption (`user_keys` + file KEK), owner REST API for messages, devices, streams (CRUD + RE2 rule preview), and PATs, plus pg-boss queue infrastructure and worker entrypoint.
+  - **Backend (`backend/`):** Fastify 5 API (Node 22, ESM TypeScript), Postgres 16 + Drizzle ORM migrations + `FORCE RLS`, OIDC/MFA browser sessions + Bearer JWTs, read-only owner PATs (`smsg_pat_…`, default-deny), device pairing + ES256 signed requests + Postgres replay cache & rate limits, batch SMS ingestion (`POST /v1/messages:batch`), per-user AES-256-GCM envelope encryption (`user_keys` + file KEK), owner REST API for messages, devices, streams (CRUD + RE2 rule preview), and PATs, plus pg-boss queue infrastructure and worker entrypoint. MCP Streamable HTTP process (`src/mcp.ts` + `adapters/mcp/`, `@modelcontextprotocol/sdk`) at `POST /mcp` with owner-PAT bearer forwarding to the API (no DB access; placeholder `ping` tool only — real tools are STH-34).
   - **Web UI (`web/`):** React 19 + TypeScript + Vite SPA with OIDC login, device pairing (QR + short code + polling), inbox (filters, decrypted body search, cursor pagination, message detail/delete), devices (list/rename/revoke), PAT management (create once / revoke), and streams (list with backfill status badge, stream builder with debounced live match preview, detail with member messages/edit/delete).
   - **Android (`android/`):** Kotlin + Jetpack Compose + Hilt + Room (v4) + WorkManager app (`com.sthuck.smsgateway`): `SmsReceiver` + multipart PDU reassembly, Room outbox + `content_key_counters`, WorkManager batch uploader (`≤100` msgs / `≤1 MiB`), Android Keystore ES256 signing, QR / deep-link (`smsgw://pair`) pairing, `specialUse` keepalive foreground service, and signed GitHub Releases + Obtainium pipeline.
 - **Stubs / Deferred:**
-  - `backend/src/mcp.ts`: MCP server entrypoint stub (no SDK tools/transport yet).
+  - MCP tools (`list_streams`, `get_stream_messages`, `search_stream`) — STH-34; Helm/Cloudflare MCP enablement — STH-93.
   - `backend/src/adapters/queue-pgboss/handlers/stream-reclassify.ts`: stub (historical backfill / reclassify is STH-17). Live `message.created` classification is implemented (STH-24).
   - `POST /v1/devices/me/heartbeat`: draft contract only (`docs/contracts/device-heartbeat-draft.md`); Android `BuildConfig.HEARTBEAT_ENABLED` is `false`.
   - Web UI deployment in Helm (`deploy/helm/sms-gateway/` currently deploys API, worker, and MCP only).
@@ -24,7 +24,7 @@ SMS Gateway forwards incoming SMS from an Android app to a self-hosted backend w
 
 | Path | Purpose |
 | --- | --- |
-| `backend/` | `@sms-gateway/backend` — Fastify API, pg-boss worker, MCP stub, Drizzle schema/migrations, Vitest suite |
+| `backend/` | `@sms-gateway/backend` — Fastify API, pg-boss worker, MCP Streamable HTTP (no DB), Drizzle schema/migrations, Vitest suite |
 | `web/` | `@sms-gateway/web` — React/Vite owner SPA |
 | `android/` | Standalone Gradle project (root is `android/`) for the Kotlin/Compose app |
 | `docs/` | Architecture, schema, encryption, pairing, queue, local-dev, Android release docs, ADRs |
@@ -223,4 +223,4 @@ Review workflow: report a PR to the reviewer as soon as it is open, without wait
 As a repository convention, keep the footer below updated with the latest git commit hash this file reflects whenever `AGENTS.md` is edited.
 
 ---
-Last updated at commit: `6aac8a15398ca0e17e6d47d69645cd2597e53691` (`6aac8a1` — fix(streams): empty rules never match everything (STH-104) (#24))
+Last updated at commit: `95b06810f74ec9a53fbd8a4e4d39516fd716e5c7` (`95b0681` — docs: security self-check, backend limits table and page-limit fixes (#26); plus MCP Streamable HTTP notes for STH-92)

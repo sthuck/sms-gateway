@@ -17,7 +17,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint . && prettier --check . && pnpm lint:arch && pnpm lint:auth-errors",
     "lint:fix": "eslint . --fix && prettier --write .",
-    "lint:arch": "depcruise --config .dependency-cruiser.cjs --output-type err src/domain src/application src/ports src/adapters src/composition",
+    "lint:arch": "depcruise --config .dependency-cruiser.cjs --output-type err src/domain src/application src/ports src/adapters src/composition src/mcp.ts",
     "lint:auth-errors": "node scripts/check-auth-error-classification.mjs && node scripts/check-auth-error-classification.mjs --fixture",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -37,6 +37,7 @@
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
     "@fastify/cors": "^11.4.3",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "drizzle-orm": "0.45.4",
     "fastify": "^5.2.1",
     "fastify-plugin": "^6.0.1",
