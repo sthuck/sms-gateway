@@ -2,12 +2,18 @@ package com.sthuck.smsgateway
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
+import android.provider.Telephony
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.sthuck.smsgateway.crypto.DeviceKeyAccess
 import com.sthuck.smsgateway.data.local.QueuedMessageDao
+import com.sthuck.smsgateway.keepalive.BatteryOptimization
 import com.sthuck.smsgateway.keepalive.KeepaliveController
+import com.sthuck.smsgateway.logging.SmsGwLog
+import com.sthuck.smsgateway.logging.SmsGwTags
 import com.sthuck.smsgateway.pairing.PairingCredentialStore
+import com.sthuck.smsgateway.sms.SmsPermissionStore
 import com.sthuck.smsgateway.upload.OutboxHousekeeping
 import com.sthuck.smsgateway.upload.UploadScheduler
 import dagger.hilt.android.HiltAndroidApp
@@ -42,6 +48,12 @@ class SmsGatewayApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var keepaliveController: KeepaliveController
 
+    @Inject
+    lateinit var permissionStore: SmsPermissionStore
+
+    @Inject
+    lateinit var batteryOptimization: BatteryOptimization
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override val workManagerConfiguration: Configuration
@@ -58,6 +70,7 @@ class SmsGatewayApplication : Application(), Configuration.Provider {
             deviceKeyStore.restorePreferredActiveAlias(creds.activeKeyAlias)
             creds.isPaired
         }
+        logStartupDiagnostics()
         if (paired) {
             keepaliveController.ensureStarted()
         }
@@ -66,6 +79,22 @@ class SmsGatewayApplication : Application(), Configuration.Provider {
             housekeeping.enforceLimits()
             uploadScheduler.enqueueUpload()
         }
+    }
+
+    private fun logStartupDiagnostics() {
+        val missing = permissionStore.missingPermissions(this)
+        val permissionsOk = missing.isEmpty()
+        val defaultSmsPackage = Telephony.Sms.getDefaultSmsPackage(this)
+        val isDefaultSms = defaultSmsPackage == packageName
+        val batteryIgnored = batteryOptimization.isIgnoringBatteryOptimizations()
+        SmsGwLog.i(
+            SmsGwTags.APP,
+            "start versionName=${BuildConfig.VERSION_NAME} versionCode=${BuildConfig.VERSION_CODE} " +
+                "sdkInt=${Build.VERSION.SDK_INT} permissionsGranted=$permissionsOk " +
+                "missingPermissions=${if (missing.isEmpty()) "none" else missing.joinToString(",")} " +
+                "isDefaultSmsApp=$isDefaultSms defaultSmsPackage=${defaultSmsPackage ?: "(none)"} " +
+                "batteryOptimizationsIgnored=$batteryIgnored",
+        )
     }
 
     private suspend fun maybeUnparkAfterUpgrade() {

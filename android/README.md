@@ -143,6 +143,25 @@ Prism validates request **shape** only; it does not verify ES256 signatures
 same example payloads and `application/problem+json` errors as the spec.
 
 
+## Debugging capture (STH-117)
+
+End-to-end SMS capture/upload diagnostics use a shared logcat tag prefix
+`SmsGw/` (`SmsGw/Receiver`, `SmsGw/Mapper`, `SmsGw/Queue`, `SmsGw/Work`,
+`SmsGw/Upload`, `SmsGw/App`). Bodies and full phone numbers are never logged
+(only body length and a masked sender such as `***4567`).
+
+```bash
+# Whole pipeline
+adb logcat -s 'SmsGw/*'
+
+# Or grep if your logcat build lacks -s globbing
+adb logcat | grep SmsGw/
+```
+
+After installing the app and granting SMS permissions, inject a test SMS and
+follow the tags from `Receiver` → `Mapper` → `Queue` → `Work` → `Upload`.
+A permission drop or skipped PDU part logs at **WARN**.
+
 ## Testing incoming SMS on the emulator
 
 Install the dev build, open the app, and grant **Receive SMS** and **Read SMS**

@@ -38,8 +38,17 @@ class SmsPermissionStore @Inject constructor(
     )
 
     fun areGranted(context: Context): Boolean =
-        granted(context, Manifest.permission.RECEIVE_SMS) &&
-            granted(context, Manifest.permission.READ_SMS)
+        missingPermissions(context).isEmpty()
+
+    /** Permission names that are not currently granted (empty when all OK). */
+    fun missingPermissions(context: Context): List<String> = buildList {
+        if (!granted(context, Manifest.permission.RECEIVE_SMS)) {
+            add(Manifest.permission.RECEIVE_SMS)
+        }
+        if (!granted(context, Manifest.permission.READ_SMS)) {
+            add(Manifest.permission.READ_SMS)
+        }
+    }
 
     private fun granted(context: Context, permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED

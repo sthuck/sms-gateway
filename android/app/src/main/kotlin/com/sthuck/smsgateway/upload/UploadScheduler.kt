@@ -8,6 +8,8 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
+import com.sthuck.smsgateway.logging.SmsGwLog
+import com.sthuck.smsgateway.logging.SmsGwTags
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -61,6 +63,11 @@ class UploadScheduler @Inject constructor(
         } else {
             builder.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
         }
+        SmsGwLog.i(
+            SmsGwTags.WORK,
+            "Enqueue upload work name=${UploadDefaults.UNIQUE_WORK_NAME} " +
+                "policy=$resolvedPolicy initialDelayMs=$delay",
+        )
         WorkManager.getInstance(context).enqueueUniqueWork(
             UploadDefaults.UNIQUE_WORK_NAME,
             resolvedPolicy,
