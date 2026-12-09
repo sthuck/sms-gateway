@@ -209,4 +209,4 @@ Read `backend/docs/architecture-layers.md` and `backend/docs/rca/STH-46-infra-er
 As a repository convention, keep the footer below updated with the latest git commit hash this file reflects whenever `AGENTS.md` is edited.
 
 ---
-Last updated at commit: `1e4a3033b5fd14de89e89f4d3a24a3b179ef2f87` (`1e4a303` — fix(pagination): move stream list onto µs keyset cursor (STH-79) (#7))
+Last updated at commit: `d39d568c4ed2ac5f4b80b4ff762dff2bdf91fd8d` (`d39d568` — feat(shares): shared streams in list/read endpoints with PAT access (STH-73))
