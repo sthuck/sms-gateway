@@ -1,8 +1,10 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Stream } from "../../domain/stream/types.js";
 import { STREAM_MODES } from "../../domain/stream/types.js";
 import { StreamError } from "../../domain/stream/errors.js";
+import { ShareError } from "../../domain/share/index.js";
+import type { StreamShare } from "../../domain/share/types.js";
 import {
   DecryptionError,
   InfrastructureError,
@@ -13,8 +15,36 @@ import { DEFAULT_STREAM_LIST_LIMIT } from "../../application/use-cases/list-stre
 import { DEFAULT_STREAM_MESSAGES_LIMIT } from "../../application/use-cases/list-stream-messages.js";
 import { DEFAULT_PREVIEW_LIMIT } from "../../application/use-cases/preview-stream.js";
 import { requireOwnerWriteAuth } from "./auth-plugin.js";
-import { mapStreamError } from "./stream-plugin.js";
+import { mapShareError, mapStreamError } from "./stream-plugin.js";
 import { sendProblem } from "./problems.js";
+
+function clientIp(request: FastifyRequest): string | null {
+  const ip = request.ip?.trim();
+  if (!ip || !/^[0-9a-fA-F:.]+$/.test(ip)) {
+    return null;
+  }
+  return ip;
+}
+
+function toShareDto(share: StreamShare) {
+  return {
+    id: share.id,
+    stream_id: share.streamId,
+    invitee_email: share.inviteeEmail,
+    status: share.status,
+    invited_at: share.invitedAt.toISOString(),
+    expires_at: share.expiresAt.toISOString(),
+    accepted_at: share.acceptedAt ? share.acceptedAt.toISOString() : null,
+    ended_at: share.endedAt ? share.endedAt.toISOString() : null,
+    last_read_at: share.lastReadAt ? share.lastReadAt.toISOString() : null,
+  };
+}
+
+const inviteBodySchema = z
+  .object({
+    email: z.string(),
+  })
+  .strict();
 
 const modeSchema = z.enum(STREAM_MODES);
 
@@ -422,6 +452,125 @@ export async function streamRoutes(app: FastifyInstance): Promise<void> {
           return sendProblem(reply, "service_unavailable", 503, "Failed to list stream messages", {
             retryable: true,
             instance: `/v1/streams/${id}/messages`,
+          });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.get(
+    "/v1/streams/:id/shares",
+    { preHandler: requireOwnerWriteAuth },
+    async (request, reply) => {
+      const listShares = app.streamUseCases?.listStreamShares ?? null;
+      if (!listShares) {
+        return sendProblem(reply, "service_unavailable", 503, "Database is not configured", {
+          retryable: true,
+          instance: "/v1/streams",
+        });
+      }
+      const { id } = request.params as { id: string };
+      try {
+        const shares = await listShares.execute({ ownerId: request.ownerId!, streamId: id });
+        return reply.status(200).send({ shares: shares.map(toShareDto) });
+      } catch (err) {
+        if (err instanceof ShareError) {
+          return mapShareError(reply, request, err);
+        }
+        if (isInfrastructureError(err) || err instanceof InfrastructureError) {
+          request.log.error(
+            { err: err instanceof Error ? err.message : String(err) },
+            "stream shares list failed",
+          );
+          return sendProblem(reply, "internal_error", 500, "Failed to list stream shares", {
+            retryable: true,
+            instance: `/v1/streams/${id}/shares`,
+          });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.post(
+    "/v1/streams/:id/shares",
+    { preHandler: requireOwnerWriteAuth },
+    async (request, reply) => {
+      const invite = app.streamUseCases?.inviteStreamShare ?? null;
+      if (!invite) {
+        return sendProblem(reply, "service_unavailable", 503, "Database is not configured", {
+          retryable: true,
+          instance: "/v1/streams",
+        });
+      }
+      const { id } = request.params as { id: string };
+      const parsed = inviteBodySchema.safeParse(request.body);
+      if (!parsed.success) {
+        return sendProblem(reply, "invalid_request", 400, "Malformed share invite body", {
+          instance: `/v1/streams/${id}/shares`,
+        });
+      }
+
+      try {
+        const body = await invite.execute({
+          ownerId: request.ownerId!,
+          streamId: id,
+          email: parsed.data.email,
+          clientIp: clientIp(request),
+        });
+        return reply.status(201).send(body);
+      } catch (err) {
+        if (err instanceof ShareError) {
+          return mapShareError(reply, request, err);
+        }
+        if (isInfrastructureError(err) || err instanceof InfrastructureError) {
+          request.log.error(
+            { err: err instanceof Error ? err.message : String(err) },
+            "stream share invite failed",
+          );
+          return sendProblem(reply, "internal_error", 500, "Failed to create stream share", {
+            retryable: true,
+            instance: `/v1/streams/${id}/shares`,
+          });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.delete(
+    "/v1/streams/:id/shares/:shareId",
+    { preHandler: requireOwnerWriteAuth },
+    async (request, reply) => {
+      const revoke = app.streamUseCases?.revokeStreamShare ?? null;
+      if (!revoke) {
+        return sendProblem(reply, "service_unavailable", 503, "Database is not configured", {
+          retryable: true,
+          instance: "/v1/streams",
+        });
+      }
+      const { id, shareId } = request.params as { id: string; shareId: string };
+      try {
+        await revoke.execute({
+          ownerId: request.ownerId!,
+          streamId: id,
+          shareId,
+          clientIp: clientIp(request),
+        });
+        return reply.status(204).send();
+      } catch (err) {
+        if (err instanceof ShareError) {
+          return mapShareError(reply, request, err);
+        }
+        if (isInfrastructureError(err) || err instanceof InfrastructureError) {
+          request.log.error(
+            { err: err instanceof Error ? err.message : String(err) },
+            "stream share revoke failed",
+          );
+          return sendProblem(reply, "internal_error", 500, "Failed to revoke stream share", {
+            retryable: true,
+            instance: `/v1/streams/${id}/shares/${shareId}`,
           });
         }
         throw err;

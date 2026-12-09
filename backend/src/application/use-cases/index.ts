@@ -108,3 +108,18 @@ export {
   type ResolveOwnerPatInput,
   type ResolveOwnerPatResult,
 } from "./resolve-owner-pat.js";
+export {
+  InviteStreamShare,
+  type InviteStreamShareDeps,
+  type InviteStreamShareInput,
+} from "./invite-stream-share.js";
+export {
+  ListStreamShares,
+  type ListStreamSharesDeps,
+  type ListStreamSharesInput,
+} from "./list-stream-shares.js";
+export {
+  RevokeStreamShare,
+  type RevokeStreamShareDeps,
+  type RevokeStreamShareInput,
+} from "./revoke-stream-share.js";

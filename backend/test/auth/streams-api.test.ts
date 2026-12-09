@@ -128,6 +128,9 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
         deleteStream: new DeleteStream({ streams }),
         previewStream: new PreviewStream({ messages, bodyCodec, regex }),
         listStreamMessages: new ListStreamMessages({ streams, bodyCodec }),
+        inviteStreamShare: null,
+        listStreamShares: null,
+        revokeStreamShare: null,
       },
     });
     await app.ready();

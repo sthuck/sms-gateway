@@ -57,7 +57,11 @@ import type {
   SharedStreamPageInput,
   SharedStreamPageResult,
 } from "../../../src/ports/outbound/share-repository.js";
-import { ShareError } from "../../../src/domain/share/errors.js";
+import {
+  MAX_PENDING_SHARES_PER_OWNER,
+  MAX_SHARES_PER_STREAM,
+  ShareError,
+} from "../../../src/domain/share/index.js";
 import type {
   IncomingShare,
   SharedStreamListEntry,
@@ -194,8 +198,9 @@ export class MemoryUserRepository implements UserRepository {
 
   async findByEmail(email: string): Promise<UserByEmail | null> {
     maybeFault(this.fault, "memory user findByEmail failed");
+    const needle = email.trim().toLowerCase();
     for (const user of this.users.values()) {
-      if (user.email === email) {
+      if (user.email.trim().toLowerCase() === needle) {
         return { ownerId: user.id, email: user.email, mfaEnrolled: user.mfaEnrolled };
       }
     }
@@ -1063,8 +1068,8 @@ export class MemoryShareRepository implements ShareRepository {
     maybeFault(this.fault, "memory share insert failed");
     if (!this.streamMeta.has(input.streamId)) return null;
     const email = input.inviteeEmail.trim().toLowerCase();
-    const granteeId = input.granteeId ?? null;
-    if (granteeId != null && granteeId === input.ownerId) {
+    const requestedGrantee = input.granteeId ?? null;
+    if (requestedGrantee != null && requestedGrantee === input.ownerId) {
       throw new ShareError(
         "invalid_request",
         400,
@@ -1076,23 +1081,48 @@ export class MemoryShareRepository implements ShareRepository {
       if (share.streamId !== input.streamId) continue;
       if (share.status !== "pending") continue;
       if (share.expiresAt.getTime() >= now) continue;
-      if (share.inviteeEmail === email || (granteeId != null && share.granteeId === granteeId)) {
+      if (
+        share.inviteeEmail === email ||
+        (requestedGrantee != null && share.granteeId === requestedGrantee)
+      ) {
         share.status = "revoked";
         share.endedAt = new Date();
         share.endedBy = input.ownerId;
       }
     }
-    const existing = [...this.shares.values()].some((s) => {
-      if (s.streamId !== input.streamId) return false;
-      if (s.status === "active") {
-        return (granteeId != null && s.granteeId === granteeId) || s.inviteeEmail === email;
-      }
-      if (s.status === "pending" && s.expiresAt.getTime() > now) {
-        return (granteeId != null && s.granteeId === granteeId) || s.inviteeEmail === email;
-      }
-      return false;
-    });
-    if (existing) return { outcome: "existing" };
+
+    const isLive = (s: StreamShare) =>
+      s.status === "active" || (s.status === "pending" && s.expiresAt.getTime() > now);
+
+    const liveForStream = [...this.shares.values()].filter(
+      (s) => s.streamId === input.streamId && isLive(s),
+    ).length;
+    if (liveForStream >= MAX_SHARES_PER_STREAM) {
+      return { outcome: "limit_exceeded", limit: "per_stream" };
+    }
+
+    const pendingForOwner = [...this.shares.values()].filter(
+      (s) => s.ownerId === input.ownerId && s.status === "pending" && s.expiresAt.getTime() > now,
+    ).length;
+    if (pendingForOwner >= MAX_PENDING_SHARES_PER_OWNER) {
+      return { outcome: "limit_exceeded", limit: "pending_owner" };
+    }
+
+    const emailExists = [...this.shares.values()].some(
+      (s) => s.streamId === input.streamId && isLive(s) && s.inviteeEmail === email,
+    );
+    if (emailExists) return { outcome: "existing" };
+
+    let bindGrantee = requestedGrantee;
+    if (
+      bindGrantee != null &&
+      [...this.shares.values()].some(
+        (s) => s.streamId === input.streamId && isLive(s) && s.granteeId === bindGrantee,
+      )
+    ) {
+      bindGrantee = null;
+    }
+
     this.n += 1;
     const createdAt = new Date();
     const share: StreamShare = {
@@ -1100,7 +1130,7 @@ export class MemoryShareRepository implements ShareRepository {
       ownerId: input.ownerId,
       streamId: input.streamId,
       inviteeEmail: email,
-      granteeId,
+      granteeId: bindGrantee,
       status: "pending",
       invitedAt: createdAt,
       expiresAt: input.expiresAt ?? new Date(createdAt.getTime() + 14 * 24 * 60 * 60 * 1000),
@@ -1227,6 +1257,14 @@ export class MemoryShareRepository implements ShareRepository {
     maybeFault(this.fault, "memory claim pending shares failed");
     const email = input.accountEmail.trim().toLowerCase();
     const now = Date.now();
+    for (const share of this.shares.values()) {
+      if (share.granteeId !== input.viewerId) continue;
+      if (share.status !== "pending") continue;
+      if (share.expiresAt.getTime() > now) continue;
+      share.status = "revoked";
+      share.endedAt = new Date();
+      share.endedBy = input.viewerId;
+    }
     const claimed: Array<{ shareId: string; streamId: string }> = [];
     for (const share of this.shares.values()) {
       if (share.status !== "pending") continue;

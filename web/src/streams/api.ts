@@ -11,7 +11,7 @@ import type {
   PreviewStreamResponse,
   StreamList,
   StreamMessageList,
-  StreamShare,
+  CreatedStreamShare,
   StreamShareList,
 } from "../api/types";
 
@@ -55,7 +55,7 @@ export const listStreamShares = (api: Client, streamId: string, options?: Reques
   api.get<StreamShareList>(sharesPath(streamId), options);
 
 export const createStreamShare = (api: Client, streamId: string, body: CreateStreamShareRequest) =>
-  api.post<StreamShare>(sharesPath(streamId), body);
+  api.post<CreatedStreamShare>(sharesPath(streamId), body);
 
 export const revokeStreamShare = (api: Client, streamId: string, shareId: string) =>
   api.delete<void>(`${sharesPath(streamId)}/${encodeURIComponent(shareId)}`);

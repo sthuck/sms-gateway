@@ -1,5 +1,10 @@
 import type { Pool, PoolClient } from "pg";
-import { effectiveShareStatus, ShareError } from "../../domain/share/index.js";
+import {
+  effectiveShareStatus,
+  MAX_PENDING_SHARES_PER_OWNER,
+  MAX_SHARES_PER_STREAM,
+  ShareError,
+} from "../../domain/share/index.js";
 import type {
   IncomingShare,
   SharedStreamListEntry,
@@ -161,43 +166,46 @@ const SHARE_SELECT = `
   invited_at, expires_at, accepted_at, ended_at, ended_by, last_read_at
 `;
 
-/** True when a non-expired pending or active share already covers this key. */
-async function hasLiveDuplicate(
+/** True when a live share already covers this stream + invitee_email (STH-85). */
+async function hasLiveEmailDuplicate(
   client: PoolClient,
   streamId: string,
-  opts: { inviteeEmail?: string; granteeId?: string | null },
+  inviteeEmail: string,
 ): Promise<boolean> {
-  if (opts.granteeId) {
-    const byGrantee = await client.query<{ id: string }>(
-      `SELECT id
-       FROM stream_shares
-       WHERE stream_id = $1
-         AND grantee_id = $2
-         AND (
-           status = 'active'
-           OR (status = 'pending' AND expires_at > now())
-         )
-       LIMIT 1`,
-      [streamId, opts.granteeId],
-    );
-    if (byGrantee.rows[0]) return true;
-  }
-  if (opts.inviteeEmail) {
-    const byEmail = await client.query<{ id: string }>(
-      `SELECT id
-       FROM stream_shares
-       WHERE stream_id = $1
-         AND invitee_email = $2
-         AND (
-           status = 'active'
-           OR (status = 'pending' AND expires_at > now())
-         )
-       LIMIT 1`,
-      [streamId, opts.inviteeEmail],
-    );
-    if (byEmail.rows[0]) return true;
-  }
-  return false;
+  const byEmail = await client.query<{ id: string }>(
+    `SELECT id
+     FROM stream_shares
+     WHERE stream_id = $1
+       AND invitee_email = $2
+       AND (
+         status = 'active'
+         OR (status = 'pending' AND expires_at > now())
+       )
+     LIMIT 1`,
+    [streamId, inviteeEmail],
+  );
+  return Boolean(byEmail.rows[0]);
+}
+
+/** True when the grantee already has a live share on this stream. */
+async function hasLiveGranteeShare(
+  client: PoolClient,
+  streamId: string,
+  granteeId: string,
+): Promise<boolean> {
+  const byGrantee = await client.query<{ id: string }>(
+    `SELECT id
+     FROM stream_shares
+     WHERE stream_id = $1
+       AND grantee_id = $2
+       AND (
+         status = 'active'
+         OR (status = 'pending' AND expires_at > now())
+       )
+     LIMIT 1`,
+    [streamId, granteeId],
+  );
+  return Boolean(byGrantee.rows[0]);
 }
 
 /** Move expired pending rows out of the live unique indexes before insert. */
@@ -235,44 +243,103 @@ export class PgShareRepository implements ShareRepository {
           if (!stream.rows[0]) return null;
 
           const email = input.inviteeEmail.trim().toLowerCase();
-          const granteeId = input.granteeId ?? null;
+          const requestedGrantee = input.granteeId ?? null;
 
-          await retireExpiredPending(client, input.streamId, email, granteeId);
+          await retireExpiredPending(client, input.streamId, email, requestedGrantee);
 
-          if (
-            await hasLiveDuplicate(client, input.streamId, {
-              inviteeEmail: email,
-              granteeId,
-            })
-          ) {
+          // Caps before email dedupe so status cannot depend on account existence (STH-85).
+          const liveCount = await client.query<{ n: string }>(
+            `SELECT COUNT(*)::text AS n
+             FROM stream_shares
+             WHERE stream_id = $1
+               AND (
+                 status = 'active'
+                 OR (status = 'pending' AND expires_at > now())
+               )`,
+            [input.streamId],
+          );
+          if (Number(liveCount.rows[0]?.n ?? 0) >= MAX_SHARES_PER_STREAM) {
+            return { outcome: "limit_exceeded", limit: "per_stream" };
+          }
+
+          const pendingCount = await client.query<{ n: string }>(
+            `SELECT COUNT(*)::text AS n
+             FROM stream_shares
+             WHERE status = 'pending'
+               AND expires_at > now()`,
+          );
+          if (Number(pendingCount.rows[0]?.n ?? 0) >= MAX_PENDING_SHARES_PER_OWNER) {
+            return { outcome: "limit_exceeded", limit: "pending_owner" };
+          }
+
+          if (await hasLiveEmailDuplicate(client, input.streamId, email)) {
             // STH-84: never return the existing row (enumeration oracle).
             return { outcome: "existing" };
           }
 
-          const params: unknown[] = [input.streamId, email, granteeId];
-          let expiresSql = "DEFAULT";
-          if (input.expiresAt !== undefined) {
-            params.push(input.expiresAt);
-            expiresSql = `$${params.length}`;
+          // Bind only when this grantee has no live share yet; otherwise insert
+          // unbound so the list grows like an unknown-email invite (STH-85).
+          let bindGrantee = requestedGrantee;
+          if (
+            bindGrantee != null &&
+            (await hasLiveGranteeShare(client, input.streamId, bindGrantee))
+          ) {
+            bindGrantee = null;
           }
 
-          // SAVEPOINT so a unique conflict does not abort the owner transaction (25P02).
-          await client.query("SAVEPOINT share_insert");
+          const insertShare = async (granteeId: string | null): Promise<StreamShare | null> => {
+            const params: unknown[] = [input.streamId, email, granteeId];
+            let expiresSql = "DEFAULT";
+            if (input.expiresAt !== undefined) {
+              params.push(input.expiresAt);
+              expiresSql = `$${params.length}`;
+            }
+            await client.query("SAVEPOINT share_insert");
+            try {
+              const { rows } = await client.query<ShareRow>(
+                `INSERT INTO stream_shares (
+                   owner_id, stream_id, invitee_email, grantee_id, expires_at
+                 ) VALUES (
+                   app.current_owner_id(), $1, $2, $3, ${expiresSql}
+                 )
+                 RETURNING ${SHARE_SELECT}`,
+                params,
+              );
+              await client.query("RELEASE SAVEPOINT share_insert");
+              return rows[0] ? mapShare(rows[0]) : null;
+            } catch (err) {
+              await client.query("ROLLBACK TO SAVEPOINT share_insert");
+              throw err;
+            }
+          };
+
           try {
-            const { rows } = await client.query<ShareRow>(
-              `INSERT INTO stream_shares (
-                 owner_id, stream_id, invitee_email, grantee_id, expires_at
-               ) VALUES (
-                 app.current_owner_id(), $1, $2, $3, ${expiresSql}
-               )
-               RETURNING ${SHARE_SELECT}`,
-              params,
-            );
-            await client.query("RELEASE SAVEPOINT share_insert");
-            return rows[0] ? { outcome: "created", share: mapShare(rows[0]) } : null;
+            const created = await insertShare(bindGrantee);
+            return created ? { outcome: "created", share: created } : null;
           } catch (err) {
-            await client.query("ROLLBACK TO SAVEPOINT share_insert");
             if (isUniqueViolation(err)) {
+              if (await hasLiveEmailDuplicate(client, input.streamId, email)) {
+                return { outcome: "existing" };
+              }
+              // Grantee unique race: fall back to an unbound pending row.
+              if (bindGrantee != null) {
+                try {
+                  const unbound = await insertShare(null);
+                  return unbound ? { outcome: "created", share: unbound } : null;
+                } catch (retryErr) {
+                  if (isUniqueViolation(retryErr)) {
+                    return { outcome: "existing" };
+                  }
+                  if (isShareConstraintViolation(retryErr)) {
+                    throw new ShareError(
+                      "invalid_request",
+                      400,
+                      "Share violates stream ownership or invite constraints",
+                    );
+                  }
+                  throw retryErr;
+                }
+              }
               return { outcome: "existing" };
             }
             if (isShareConstraintViolation(err)) {

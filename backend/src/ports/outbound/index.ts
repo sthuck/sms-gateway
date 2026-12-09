@@ -50,6 +50,7 @@ export type {
   SharedStreamPageResult,
   SharedStreamPageResumeInput,
 } from "./share-repository.js";
+export type { ShareInviteRateLimiter } from "./share-invite-rate-limiter.js";
 export type {
   CompileSafeRegex,
   RegexMatcher,

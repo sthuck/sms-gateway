@@ -17,15 +17,24 @@ export type InsertStreamShareInput = {
 };
 
 /**
- * Owner invite result (STH-84).
- * - `created`: new pending row; safe to map to the 201 body.
- * - `existing`: a live share already covers this stream/email or grantee — do
- *   **not** expose that row. HTTP builds a uniform 201 from the request only
- *   (requested email, `pending`, normal expiry; any id must be synthetic).
+ * Owner invite result (STH-84 / STH-70 / STH-85).
+ * - `created`: new pending row. HTTP builds a uniform 201 from the request only
+ *   (never echo the stored id / status / email). A grantee-alias address that
+ *   already holds a live share is inserted unbound (`grantee_id` NULL) so the
+ *   owner list grows the same way as for an unknown email.
+ * - `existing`: a live share already covers this stream + invitee_email only —
+ *   do **not** expose that row. Same uniform 201 as `created`. Never keyed on
+ *   `grantee_id` (enumeration oracle).
+ * - `limit_exceeded`: live-share or pending-owner cap hit (caller → 429). Caps
+ *   are evaluated before the email dedupe so status cannot depend on whether
+ *   an account exists.
  * - `null`: stream missing under the owner (caller → 404).
  */
 export type InsertStreamShareResult =
-  { outcome: "created"; share: StreamShare } | { outcome: "existing" } | null;
+  | { outcome: "created"; share: StreamShare }
+  | { outcome: "existing" }
+  | { outcome: "limit_exceeded"; limit: "per_stream" | "pending_owner" }
+  | null;
 
 export type ListIncomingSharesInput = {
   viewerId: string;
@@ -75,7 +84,10 @@ export type ShareRepository = {
   /**
    * Insert a pending share for a stream the owner can see.
    * Retires expired pending rows for the same (stream, email|grantee) first.
-   * Duplicate live share → `{ outcome: "existing" }` with no row data (STH-84).
+   * Caps run before email dedupe. Duplicate live (stream, invitee_email) →
+   * `{ outcome: "existing" }` with no row data. A different email for a
+   * grantee who already has a live share on the stream is inserted unbound
+   * (STH-85).
    */
   insert(input: InsertStreamShareInput): Promise<InsertStreamShareResult>;
   /** List all shares for a stream owned by the caller (`expired` computed on read). */
