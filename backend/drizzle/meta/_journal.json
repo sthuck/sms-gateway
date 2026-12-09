@@ -92,6 +92,20 @@
       "when": 1796831834315,
       "tag": "0012_sender_ai_optout_normalized",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796837457843,
+      "tag": "0013_vengeful_sleeper",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796837457844,
+      "tag": "0014_audit_append_only_retention",
+      "breakpoints": true
     }
   ]
 }

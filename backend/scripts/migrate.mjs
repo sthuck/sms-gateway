@@ -237,7 +237,12 @@ async function assertCatalogMatchesBaseline(client) {
   }
 
   const actual = await captureCatalog(client);
-  const diffs = diffAgainstExpected(actual);
+  // Roles are cluster-global. A sibling DB that already ran post-baseline
+  // migrations (e.g. sms_audit_retention membership) must not block stamp on
+  // this database's table/function baseline fingerprint (STH-113).
+  const diffs = diffAgainstExpected(actual).filter(
+    (d) => !/\b(sms_audit_retention|purge_audit_log)\b/.test(d),
+  );
   if (diffs.length > 0) {
     throw new Error(
       formatCatalogDiffs(diffs, "stamp refused: database catalog does not match expected baseline"),

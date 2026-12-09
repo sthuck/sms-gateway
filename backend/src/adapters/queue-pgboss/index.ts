@@ -35,6 +35,10 @@ export { startMetricsServer, type MetricsServer } from "./metrics-server.js";
 export {
   createMessageCreatedHandler,
   handleStreamReclassify,
+  AUDIT_RETENTION_CRON,
+  AUDIT_RETENTION_QUEUE,
+  runAuditRetention,
   type MessageCreatedHandlerDeps,
+  type RunAuditRetentionOptions,
 } from "./handlers/index.js";
 export { PgBossQueuePublisher } from "./pg-queue-publisher.js";

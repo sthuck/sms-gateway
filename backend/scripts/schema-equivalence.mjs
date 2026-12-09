@@ -98,6 +98,18 @@ async function main() {
     await admin.query(`DROP DATABASE IF EXISTS ${drizzleDb}`);
     await admin.query(`CREATE DATABASE ${legacyDb}`);
     await admin.query(`CREATE DATABASE ${drizzleDb}`);
+    // Cluster-global role membership from a prior migrate:up must not poison
+    // the legacy stamp baseline check (STH-113).
+    await admin.query(`
+      DO $do$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sms_audit_retention')
+           AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sms_app') THEN
+          REVOKE sms_audit_retention FROM sms_app;
+        END IF;
+      END
+      $do$;
+    `);
   } finally {
     await admin.end();
   }
@@ -201,7 +213,7 @@ async function main() {
       // expected-catalog.json is the baseline stamp fingerprint. Ignore
       // post-baseline objects (added by 0001+) when comparing to migrate:up head.
       const POST_BASELINE_RE =
-        /\b(user_keys|owner_access_tokens|lookup_owner_access_token|membership_seq|last_membership_seq|stream_shares|share_status|share_list_incoming|shared_stream_list|share_respond|share_leave|claim_pending_shares|shared_stream_page|normalized_pattern)\b/;
+        /\b(user_keys|owner_access_tokens|lookup_owner_access_token|membership_seq|last_membership_seq|stream_shares|share_status|share_list_incoming|shared_stream_list|share_respond|share_leave|claim_pending_shares|shared_stream_page|normalized_pattern|audit_log|audit_target_type|purge_audit_log|sms_audit_retention|target_type|target_id|user_agent|idx_audit_log_owner_at_id)\b/;
       if (process.env.SMS_UPDATE_EXPECTED_CATALOG === "1") {
         console.warn(
           "SMS_UPDATE_EXPECTED_CATALOG=1 ignored: expected-catalog.json must stay baseline-only. " +

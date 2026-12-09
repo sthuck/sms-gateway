@@ -17,6 +17,8 @@ export {
   type AiOptoutUseCases,
 } from "./ai-optout-plugin.js";
 export { aiOptoutRoutes } from "./ai-optout-routes.js";
+export { auditPlugin, type AuditPluginOptions, type AuditUseCases } from "./audit-plugin.js";
+export { auditRoutes } from "./audit-routes.js";
 export {
   devicePlugin,
   requireDeviceAuth,

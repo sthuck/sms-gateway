@@ -106,7 +106,7 @@ describe.skipIf(!migratorOk)("catalog fingerprint catches privilege/role drift",
       // Post-baseline migrations (e.g. user_keys) appear only in the DB.
       const diffs = diffAgainstExpected(catalog).filter(
         (d) =>
-          !/\b(user_keys|owner_access_tokens|lookup_owner_access_token|membership_seq|last_membership_seq|stream_shares|share_status|share_list_incoming|shared_stream_list|share_respond|share_leave|claim_pending_shares|shared_stream_page|normalized_pattern)\b/.test(
+          !/\b(user_keys|owner_access_tokens|lookup_owner_access_token|membership_seq|last_membership_seq|stream_shares|share_status|share_list_incoming|shared_stream_list|share_respond|share_leave|claim_pending_shares|shared_stream_page|normalized_pattern|audit_log|audit_target_type|purge_audit_log|sms_audit_retention|target_type|target_id|user_agent|idx_audit_log_owner_at_id)\b/.test(
             d,
           ),
       );

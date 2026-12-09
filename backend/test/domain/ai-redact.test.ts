@@ -187,6 +187,8 @@ describe("redaction corpus (STH-29)", () => {
     expect(report.card?.recall ?? 0).toBeGreaterThanOrEqual(0.99);
     expect(report.iban?.recall ?? 0).toBeGreaterThanOrEqual(0.99);
     expect(report.email?.recall ?? 0).toBeGreaterThanOrEqual(0.99);
+    // Negatives must stay mostly clean (precision proxy for false positives).
+    expect(negPrecision).toBeGreaterThanOrEqual(0.95);
   });
 
   it("keeps negative sample anchors where expected", () => {

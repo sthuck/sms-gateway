@@ -161,7 +161,11 @@ erDiagram
     text action
     uuid stream_id
     int message_count
+    audit_target_type target_type
+    uuid target_id
     inet ip
+    text user_agent
+    jsonb metadata
     timestamptz at
   }
 
@@ -190,7 +194,7 @@ erDiagram
 | `stream_shares` | Per-stream read-only sharing (Phase 7 / STH-68 / STH-83). Stored `status`: `pending` \| `active` \| `declined` \| `revoked`. API may show `expired` on read for past-due pending invites. Composite FK `(stream_id, owner_id) → streams(id, owner_id)`; partial unique `(stream_id, grantee_id)` for live shares. RLS on stream `owner_id`; grantee access via `SECURITY DEFINER` only. See `docs/design/stream-sharing.md`. |
 | `agent_clients` | `api_key` (hash + prefix) or `oauth` (`client_id` + redirect URIs). |
 | `agent_grants` | Scopes default `stream:read`. |
-| `audit_log` | Actor is `user` \| `device` \| `agent`. |
+| `audit_log` | Actor is `owner_session` \| `pat` \| `device` \| `grantee` (STH-30). Optional `target_type` / `target_id` for one-click revoke (`owner_access_token`, `stream_share`, `device`). Append-only for `sms_app` (INSERT/SELECT only). Retention via `app.purge_audit_log` (SECURITY DEFINER; `EXECUTE` only for `sms_audit_retention`, 30-day floor in SQL). |
 | `sender_ai_optout` | Per-owner sender patterns excluded from AI classification (STH-29). `sender_pattern` is owner-entered (optional trailing `*` for prefix); `normalized_pattern` is the match key (E.164 / lowercase). Unique `(owner_id, normalized_pattern)`. |
 | `queue_processed_jobs` | Handler idempotency / dedupe keys (STH-12). Not for message bodies. |
 
@@ -209,6 +213,7 @@ by `scripts/bootstrap-pgboss.mjs` after migrations; see `docs/queue.md`.
 | --- | --- |
 | **Migrator** (`sms` in local Compose / CI) | Owns tables and the `SECURITY DEFINER` lookups, runs Drizzle migrations via `scripts/migrate.mjs`. Connect with `MIGRATE_DATABASE_URL`. A superuser locally / in CI. In production, a non-superuser owner with **`CREATEROLE` and `BYPASSRLS`** (see below). |
 | **`sms_app`** | Application / worker / MCP. `LOGIN`, **no** `BYPASSRLS`, **no** superuser. Connect with `DATABASE_URL`. |
+| **`sms_audit_retention`** | `NOLOGIN` retention role (STH-113). Sole grantee of `EXECUTE` on `app.purge_audit_log`. `sms_app` is a member with `INHERIT FALSE` and must `SET LOCAL ROLE` for the worker purge. |
 
 ### `sms_app` password
 
@@ -480,7 +485,27 @@ MCP has **no** `DATABASE_URL` and does not write `app.rate_limit_buckets`. Helm 
 - `stream_membership (stream_id, membership_seq)` (+ unique)
 - `user_identities (issuer, sub)` unique
 - `pairing_codes (code_hash)` unique
-- `audit_log (owner_id, at DESC)`
+- `audit_log (owner_id, at DESC)` — legacy browse index
+- `audit_log (owner_id, at DESC, id DESC)` — keyset pagination + filters (STH-30)
+
+### Audit log privileges & retention (STH-30)
+
+- **Actors:** `owner_session` (browser/JWT), `pat` (owner PAT including MCP
+  tool calls that forward a PAT), `device` (pairing), `grantee` (share
+  accept/decline/leave/read). AI/OAuth/agent principals are out of scope.
+- **Append-only:** `sms_app` has `SELECT` + `INSERT` only.
+  `UPDATE` / `DELETE` / `TRUNCATE` are revoked. RLS `FORCE` still applies.
+- **Retention:** `AUDIT_RETENTION_DAYS` (default 365). App config clamps to a
+  minimum floor of **30** days, and `app.purge_audit_log` **also rejects** any
+  cutoff newer than `now() - 30 days` (STH-113). The worker schedules
+  `audit.retention` daily, `SET LOCAL ROLE sms_audit_retention`, then calls
+  `app.purge_audit_log(cutoff, batch)` (SECURITY DEFINER; `EXECUTE` only for
+  `sms_audit_retention`, not `sms_app`). Direct `DELETE` by `sms_app` remains
+  denied.
+- **Read API:** `GET /v1/audit` and `GET /v1/audit/export` are session/JWT
+  only (PATs → 403). Filters include `stream_id`. Export capped at 50 000 rows
+  with `X-Audit-Export-Truncated` / `X-Audit-Export-Max-Rows` headers.
+  List/export null `ip` / `user_agent` for `actor_type: grantee` rows.
 
 ## Encryption at rest
 

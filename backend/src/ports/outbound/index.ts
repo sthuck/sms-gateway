@@ -64,7 +64,12 @@ export type {
   InsertOwnerAccessTokenInput,
   OwnerAccessTokenRepository,
 } from "./owner-access-token-repository.js";
-export type { AppendAuditInput, AuditActorType, AuditRepository } from "./audit-repository.js";
+export type {
+  AppendAuditInput,
+  AuditActorType,
+  AuditRepository,
+  AuditTargetType,
+} from "./audit-repository.js";
 export type {
   DeleteSenderAiOptoutAudit,
   DeleteSenderAiOptoutResult,

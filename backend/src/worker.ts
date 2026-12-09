@@ -3,6 +3,8 @@ import { createPool } from "./adapters/db-postgres/pool.js";
 import { createLogger } from "./logger.js";
 import { buildWorkerStack } from "./composition/build-worker.js";
 import {
+  AUDIT_RETENTION_CRON,
+  AUDIT_RETENTION_QUEUE,
   deadLetterQueueName,
   ensureQueues,
   handleStreamReclassify,
@@ -11,6 +13,7 @@ import {
   QueueMetrics,
   registerDeadLetterObserver,
   registerOwnerHandler,
+  runAuditRetention,
   startBoss,
   startMetricsServer,
   type EventName,
@@ -39,6 +42,7 @@ async function main(): Promise<void> {
     queueConfig,
     installSchema: false,
     applicationName: "sms-gateway-worker",
+    schedule: true,
   });
 
   await ensureQueues(boss, { queueConfig });
@@ -66,6 +70,18 @@ async function main(): Promise<void> {
   for (const name of ["message.created", "stream.reclassify"] as EventName[]) {
     await registerDeadLetterObserver(boss, deadLetterQueueName(name), { log, metrics });
   }
+
+  // STH-30 / STH-113: daily audit retention purge (SECURITY DEFINER under
+  // sms_audit_retention; sms_app cannot DELETE or EXECUTE purge directly).
+  await boss.createQueue(AUDIT_RETENTION_QUEUE, { retryLimit: 2 });
+  await boss.schedule(AUDIT_RETENTION_QUEUE, AUDIT_RETENTION_CRON, {});
+  await boss.work(AUDIT_RETENTION_QUEUE, { localConcurrency: 1 }, async () => {
+    await runAuditRetention({
+      pool,
+      log,
+      retentionDays: config.auditRetentionDays,
+    });
+  });
 
   const metricsServer = await startMetricsServer({
     host: queueConfig.QUEUE_METRICS_HOST,

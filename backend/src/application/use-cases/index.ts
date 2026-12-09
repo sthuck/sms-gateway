@@ -171,3 +171,19 @@ export {
   type RunClassifierGatedInput,
   type RunClassifierGatedResult,
 } from "./prepare-for-classifier.js";
+export {
+  ListAuditEntries,
+  parseFilters as parseAuditFilters,
+  resolveLimit as resolveAuditLimit,
+  type ListAuditEntriesDeps,
+  type ListAuditEntriesInput,
+  type ListAuditEntriesResult,
+} from "./list-audit-entries.js";
+export {
+  ExportAuditEntries,
+  resolveFormat as resolveAuditExportFormat,
+  type ExportAuditEntriesDeps,
+  type ExportAuditEntriesInput,
+  type ExportAuditEntriesResult,
+  type ExportAuditFormat,
+} from "./export-audit-entries.js";

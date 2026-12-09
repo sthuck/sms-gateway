@@ -63,9 +63,11 @@ export class CreateOwnerAccessToken {
       });
       await this.deps.audit.append({
         ownerId: input.ownerId,
-        actorType: "user",
+        actorType: "owner_session",
         actorId: input.ownerId,
         action: "token.create",
+        targetType: "owner_access_token",
+        targetId: id,
         ip: input.clientIp ?? null,
       });
     } catch (err) {

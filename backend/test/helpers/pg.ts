@@ -82,6 +82,18 @@ export async function resetSchema(admin: Pool): Promise<void> {
     DROP SCHEMA IF EXISTS pgboss CASCADE;
     DROP SCHEMA IF EXISTS drizzle CASCADE;
   `);
+  // Roles are cluster-global. Drop post-baseline membership so stamp/catalog
+  // baselines are not polluted by a prior migrate:up on this cluster (STH-113).
+  await admin.query(`
+    DO $do$
+    BEGIN
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sms_audit_retention')
+         AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sms_app') THEN
+        REVOKE sms_audit_retention FROM sms_app;
+      END IF;
+    END
+    $do$;
+  `);
 }
 
 /** Owned tables discovered from the catalog (must have owner_id). */
@@ -270,8 +282,8 @@ export async function seedTwoOwners(admin: Pool): Promise<SeededOwners> {
     await client.query(
       `INSERT INTO audit_log (owner_id, actor_type, actor_id, action, stream_id, message_count)
        VALUES
-         ($1, 'user', $1, 'stream.read', $2, 1),
-         ($3, 'user', $3, 'stream.read', $4, 1)`,
+         ($1, 'owner_session', $1, 'stream.read', $2, 1),
+         ($3, 'owner_session', $3, 'stream.read', $4, 1)`,
       [userA, streamA, userB, streamB],
     );
 

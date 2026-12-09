@@ -3,14 +3,11 @@ import { CreateOwnerAccessToken, IssuePairingCode } from "../../src/application/
 import { decodeAccessHeadersParam } from "../../src/domain/access-headers.js";
 import type { OwnerAccessToken } from "../../src/domain/auth/access-token.js";
 import type {
-  AppendAuditInput,
-  AuditRepository,
-} from "../../src/ports/outbound/audit-repository.js";
-import type {
   InsertOwnerAccessTokenInput,
   OwnerAccessTokenRepository,
 } from "../../src/ports/outbound/owner-access-token-repository.js";
 import {
+  MemoryAuditRepository,
   MemoryIdGenerator,
   MemoryPairingCodeRepository,
   MemoryTokenHasher,
@@ -31,13 +28,6 @@ class MemoryOwnerAccessTokenRepo implements OwnerAccessTokenRepository {
     return null;
   }
   async touchLastUsed(): Promise<void> {}
-}
-
-class MemoryAuditRepo implements AuditRepository {
-  readonly events: AppendAuditInput[] = [];
-  async append(input: AppendAuditInput): Promise<void> {
-    this.events.push(input);
-  }
 }
 
 describe("IssuePairingCode with access headers", () => {
@@ -85,7 +75,7 @@ describe("IssuePairingCode with access headers", () => {
 describe("CreateOwnerAccessToken with access headers", () => {
   it("omits accessHeaders when unconfigured", async () => {
     const tokens = new MemoryOwnerAccessTokenRepo();
-    const audit = new MemoryAuditRepo();
+    const audit = new MemoryAuditRepository();
     const useCase = new CreateOwnerAccessToken({
       tokens,
       audit,
@@ -107,7 +97,7 @@ describe("CreateOwnerAccessToken with access headers", () => {
     };
     const useCase = new CreateOwnerAccessToken({
       tokens: new MemoryOwnerAccessTokenRepo(),
-      audit: new MemoryAuditRepo(),
+      audit: new MemoryAuditRepository(),
       ids: new MemoryIdGenerator(),
       hasher: new MemoryTokenHasher(),
       agentAccessHeaders: agentHeaders,

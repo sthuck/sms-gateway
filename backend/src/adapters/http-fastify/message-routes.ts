@@ -11,6 +11,7 @@ import { DEFAULT_MESSAGES_LIMIT } from "../../application/use-cases/list-message
 import { rateLimitHeaders } from "../db-postgres/rate-limit.js";
 import { requireOwnerReadAuth, requireOwnerWriteAuth } from "./auth-plugin.js";
 import { deviceAuthPreHandler, mapDeviceError } from "./device-plugin.js";
+import { appendPatReadAudit } from "./pat-read-audit.js";
 import { buildProblem, sendProblem, type ProblemCode } from "./problems.js";
 import { listMessagesQuerySchema, sendInvalidQuery } from "./query-params.js";
 
@@ -49,6 +50,10 @@ export async function messageRoutes(app: FastifyInstance): Promise<void> {
 
     try {
       const result = await list.execute(listInput);
+      await appendPatReadAudit(request, {
+        action: "message.read",
+        messageCount: result.messages.length,
+      });
       return reply.status(200).send({
         messages: result.messages.map(toOwnerMessageDto),
         next_cursor: result.nextCursor,
@@ -70,6 +75,10 @@ export async function messageRoutes(app: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string };
     try {
       const message = await get.execute({ ownerId: request.ownerId!, messageId: id });
+      await appendPatReadAudit(request, {
+        action: "message.read",
+        messageCount: 1,
+      });
       return reply.status(200).send(toOwnerMessageDto(message));
     } catch (err) {
       return mapOwnerMessageError(

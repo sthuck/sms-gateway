@@ -21,3 +21,4 @@ export {
   type AiOptoutStack,
   type BuildAiOptoutStackOptions,
 } from "./build-ai-optout.js";
+export { buildAuditStack, type AuditStack } from "./build-audit.js";

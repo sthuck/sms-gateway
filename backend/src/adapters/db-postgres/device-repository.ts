@@ -85,8 +85,16 @@ export class PgDeviceAuthRepository implements DeviceAuthRepository {
         );
 
         await client.query(
-          `INSERT INTO audit_log (owner_id, actor_type, actor_id, action, ip)
-           VALUES (app.current_owner_id(), 'device', $1, 'device.pair', $2::inet)`,
+          `INSERT INTO audit_log (owner_id, actor_type, actor_id, action, target_type, target_id, ip)
+           VALUES (
+             app.current_owner_id(),
+             'device',
+             $1,
+             'device.pair',
+             'device',
+             $1,
+             $2::inet
+           )`,
           [deviceRow.id, input.clientIp],
         );
 
@@ -206,9 +214,17 @@ export class PgDeviceAuthRepository implements DeviceAuthRepository {
           [deviceId],
         );
         await client.query(
-          `INSERT INTO audit_log (owner_id, actor_type, actor_id, action, ip)
-           VALUES (app.current_owner_id(), 'user', app.current_owner_id(), 'device.revoke', $1::inet)`,
-          [clientIp],
+          `INSERT INTO audit_log (owner_id, actor_type, actor_id, action, target_type, target_id, ip)
+           VALUES (
+             app.current_owner_id(),
+             'owner_session',
+             app.current_owner_id(),
+             'device.revoke',
+             'device',
+             $1,
+             $2::inet
+           )`,
+          [deviceId, clientIp],
         );
         return "ok" as const;
       }),

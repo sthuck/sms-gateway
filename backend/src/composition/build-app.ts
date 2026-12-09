@@ -17,11 +17,14 @@ import {
   sendProblem,
   aiOptoutPlugin,
   aiOptoutRoutes,
+  auditPlugin,
+  auditRoutes,
   streamPlugin,
   streamRoutes,
   tokenRoutes,
   webStaticPlugin,
   type AiOptoutUseCases,
+  type AuditUseCases,
   type AuthPluginOptions,
   type DeviceUseCases,
   type StreamUseCases,
@@ -29,8 +32,10 @@ import {
 import type { DeviceAuthConfig } from "../adapters/device-crypto/config.js";
 import type { IngestConfig } from "../adapters/ingest/index.js";
 import type { BodyCodec } from "../ports/outbound/body-codec.js";
+import type { AuditRepository } from "../ports/outbound/audit-repository.js";
 import type { QueuePublisher } from "../ports/outbound/queue-publisher.js";
 import { buildAiOptoutStack } from "./build-ai-optout.js";
+import { buildAuditStack } from "./build-audit.js";
 import { buildAuthStack } from "./build-auth.js";
 import { buildDeviceStack } from "./build-device.js";
 import { buildEncryptionStack } from "./build-encryption.js";
@@ -43,6 +48,8 @@ export type BuildAppOptions = {
   deviceUseCases?: DeviceUseCases | null;
   streamUseCases?: StreamUseCases | null;
   aiOptoutUseCases?: AiOptoutUseCases | null;
+  auditUseCases?: AuditUseCases | null;
+  auditRepository?: AuditRepository | null;
   queuePublisher?: QueuePublisher | null;
   ingest?: IngestConfig;
   /** Override body codec (tests). When omitted, built from encryption config. */
@@ -197,6 +204,13 @@ export async function buildApp(
       options.aiOptoutUseCases !== undefined ? options.aiOptoutUseCases : aiOptoutStack.useCases,
   });
 
+  const auditStack = buildAuditStack({ pool });
+  await app.register(auditPlugin, {
+    useCases: options.auditUseCases !== undefined ? options.auditUseCases : auditStack.useCases,
+    repository:
+      options.auditRepository !== undefined ? options.auditRepository : auditStack.repository,
+  });
+
   app.setErrorHandler((err, request, reply) => {
     const statusCode =
       typeof err === "object" && err && "statusCode" in err
@@ -228,6 +242,7 @@ export async function buildApp(
   await app.register(streamRoutes);
   await app.register(tokenRoutes);
   await app.register(aiOptoutRoutes);
+  await app.register(auditRoutes);
 
   const webDistDir = options.webDistDir !== undefined ? options.webDistDir : config.webDistDir;
   if (webDistDir) {

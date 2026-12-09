@@ -66,7 +66,17 @@ export const streamBackfillStatus = pgEnum("stream_backfill_status", [
 export const matchedBy = pgEnum("matched_by", ["rule", "ai"]);
 export const shareStatus = pgEnum("share_status", ["pending", "active", "declined", "revoked"]);
 export const agentClientKind = pgEnum("agent_client_kind", ["api_key", "oauth"]);
-export const auditActorType = pgEnum("audit_actor_type", ["user", "device", "agent"]);
+export const auditActorType = pgEnum("audit_actor_type", [
+  "owner_session",
+  "pat",
+  "device",
+  "grantee",
+]);
+export const auditTargetType = pgEnum("audit_target_type", [
+  "owner_access_token",
+  "stream_share",
+  "device",
+]);
 
 export const appSchema = pgSchema("app");
 
@@ -414,11 +424,20 @@ export const auditLog = pgTable(
     action: text("action").notNull(),
     streamId: uuid("stream_id").references(() => streams.id, { onDelete: "set null" }),
     messageCount: integer("message_count"),
+    targetType: auditTargetType("target_type"),
+    targetId: uuid("target_id"),
     ip: inet("ip"),
+    userAgent: text("user_agent"),
+    metadata: jsonb("metadata")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("idx_audit_log_owner_at").on(t.ownerId, t.at.desc().nullsFirst()),
+    // Keyset + common filters (STH-30): owner, time, id; INCLUDE action/actor_type.
+    index("idx_audit_log_owner_at_id").on(t.ownerId, t.at.desc(), t.id.desc()),
     pgPolicy("owner_isolation", ownerIsolation),
   ],
 ).enableRLS();
