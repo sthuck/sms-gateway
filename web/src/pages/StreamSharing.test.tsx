@@ -2,12 +2,13 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
-import type { Stream, StreamShare } from "../api/types";
+import type { AnyStream, StreamShare } from "../api/types";
 import { renderStreams } from "../test/render-streams";
 import {
   makeMessagePage,
   makePreview,
   makeShare,
+  makeSharedStream,
   makeStream,
   type MockApi,
 } from "../test/streams-fixtures";
@@ -27,7 +28,7 @@ const ON = { sharingEnabled: true };
 const OFF = { sharingEnabled: false };
 
 let shares: StreamShare[] = [];
-let currentStream: Stream = stream;
+let currentStream: AnyStream = stream;
 
 function mockBackend() {
   api.get.mockImplementation(async (path: string) => {
@@ -341,11 +342,19 @@ describe("stream sharing (flag on)", () => {
   });
 
   it("does not offer sharing on a stream shared with the caller", async () => {
-    currentStream = makeStream({ shared: true });
+    currentStream = makeSharedStream({ name: "Bank alerts" });
     renderStreams(api as MockApi, `/streams/${stream.id}`, ON);
 
     await screen.findByRole("heading", { name: "Bank alerts" });
     expect(screen.queryByRole("button", { name: "Share" })).not.toBeInTheDocument();
+    expect(shareCalls()).toHaveLength(0);
+  });
+
+  it("does not call the owner-only share endpoint when editing a stream shared with the caller", async () => {
+    currentStream = makeSharedStream();
+    renderStreams(api as MockApi, `/streams/${stream.id}/edit`, ON);
+
+    expect(await screen.findByRole("heading", { name: "No longer shared" })).toBeInTheDocument();
     expect(shareCalls()).toHaveLength(0);
   });
 
@@ -550,15 +559,6 @@ describe("stream sharing review follow-ups (flag on)", () => {
 
     await user.click(cancel);
     expect(confirm.mock.calls[0]?.[0]).toMatch(/Cancel the invite for pending@example.com/);
-  });
-
-  it("does not call the owner-only share endpoint when editing a stream shared with the caller (M1)", async () => {
-    currentStream = makeStream({ shared: true });
-    renderStreams(api as MockApi, `/streams/${stream.id}/edit`, ON);
-
-    await screen.findByLabelText("Name");
-    expect(shareCalls()).toHaveLength(0);
-    expect(screen.queryByText(/Changing rules changes what/)).not.toBeInTheDocument();
   });
 });
 

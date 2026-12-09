@@ -90,6 +90,7 @@ function carryPages(previous: LoadedPages, next: StreamMessageList): StreamMessa
       messages: visibleMessages(previous, previous.base),
       next_cursor: nextCursorOf(previous, previous.base),
       limit: previous.base.limit,
+      order: previous.base.order,
     },
   ];
 }

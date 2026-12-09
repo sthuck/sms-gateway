@@ -37,9 +37,9 @@ export function streamRoutes(
   return [
     {
       path: "streams",
-      errorElement: <StreamsErrorBoundary />,
+      errorElement: <StreamsErrorBoundary sharingEnabled={options.sharingEnabled} />,
       children: [
-        { index: true, loader: streamsListLoader(api), element: <StreamsListPage /> },
+        { index: true, loader: streamsListLoader(api, options), element: <StreamsListPage /> },
         {
           path: "new",
           loader: streamBuilderLoader(api, options),

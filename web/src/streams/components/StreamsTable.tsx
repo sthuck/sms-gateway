@@ -1,8 +1,24 @@
 import { Link } from "react-router-dom";
-import type { Stream } from "../../api/types";
+import type { AnyStream } from "../../api/types";
+import { ownerLabel } from "../incoming";
 import { BackfillStatusBadge } from "./BackfillStatusBadge";
 
-export function StreamsTable({ streams }: { streams: Stream[] }) {
+function StreamRow({ stream }: { stream: AnyStream }) {
+  return (
+    <tr>
+      <td>
+        <Link to={`/streams/${stream.id}`}>{stream.name}</Link>
+        {stream.shared ? (
+          <span className="shared-by hint">Shared by {ownerLabel(stream.owner)}</span>
+        ) : null}
+      </td>
+      <td>{stream.shared ? "—" : stream.mode}</td>
+      <td>{stream.shared ? "—" : <BackfillStatusBadge status={stream.backfill_status} />}</td>
+    </tr>
+  );
+}
+
+export function StreamsTable({ streams }: { streams: AnyStream[] }) {
   return (
     <table className="data-table">
       <thead>
@@ -14,15 +30,7 @@ export function StreamsTable({ streams }: { streams: Stream[] }) {
       </thead>
       <tbody>
         {streams.map((stream) => (
-          <tr key={stream.id}>
-            <td>
-              <Link to={`/streams/${stream.id}`}>{stream.name}</Link>
-            </td>
-            <td>{stream.mode}</td>
-            <td>
-              <BackfillStatusBadge status={stream.backfill_status} />
-            </td>
-          </tr>
+          <StreamRow key={stream.id} stream={stream} />
         ))}
       </tbody>
     </table>

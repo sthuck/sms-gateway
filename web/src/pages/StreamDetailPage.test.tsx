@@ -306,8 +306,13 @@ describe("StreamDetailPage", () => {
       received_at: at(n),
     });
     const pages: Record<string, ReturnType<typeof makeMessagePage>> = {
-      "": { messages: [msg("m1", 0), msg("m2", 1)], next_cursor: "c2", limit: 50 },
-      c2: { messages: [msg("m3", 2)], next_cursor: "c3", limit: 50 },
+      "": {
+        messages: [msg("m1", 0), msg("m2", 1)],
+        next_cursor: "c2",
+        limit: 50,
+        order: "received_at" as const,
+      },
+      c2: { messages: [msg("m3", 2)], next_cursor: "c3", limit: 50, order: "received_at" as const },
     };
     mockStream(() => stream, pages);
     const user = userEvent.setup();
@@ -316,7 +321,12 @@ describe("StreamDetailPage", () => {
     await user.click(await screen.findByRole("button", { name: "Load more" }));
     expect(await screen.findByText("Message m3")).toBeInTheDocument();
 
-    pages[""] = { messages: [msg("m0", -1), msg("m1", 0)], next_cursor: "c1b", limit: 50 };
+    pages[""] = {
+      messages: [msg("m0", -1), msg("m1", 0)],
+      next_cursor: "c1b",
+      limit: 50,
+      order: "received_at" as const,
+    };
     await user.click(screen.getByRole("button", { name: "Refresh" }));
 
     expect(await screen.findByText("Message m0")).toBeInTheDocument();

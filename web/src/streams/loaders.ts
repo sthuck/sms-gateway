@@ -6,6 +6,7 @@ import type {
   PatchStreamRequest,
   PreviewStreamResponse,
   ProblemFieldError,
+  SharedStream,
   Stream,
   StreamList,
   StreamMessageList,
@@ -40,12 +41,22 @@ export type StreamBuilderData = {
   activeShareCount: number | null;
 };
 
-export type StreamDetailData = {
+export type OwnedDetailData = {
+  shared: false;
   stream: Stream;
   messages: StreamMessageList;
-  /** `null` when sharing is disabled or the stream is not owned by the caller. */
+  /** `null` when sharing is disabled. */
   shares: FetchOutcome<StreamShare[]> | null;
 };
+
+/** A stream shared with the caller: messages only, never rules. */
+export type SharedDetailData = {
+  shared: true;
+  stream: SharedStream;
+  messages: StreamMessageList;
+};
+
+export type StreamDetailData = OwnedDetailData | SharedDetailData;
 
 /** Build-time feature switches, injected so loaders never read global config. */
 export type StreamLoaderOptions = { sharingEnabled: boolean };
@@ -54,7 +65,11 @@ export type StreamLoaderOptions = { sharingEnabled: boolean };
 export type FetchOutcome<T> =
   { ok: true; data: T } | { ok: false; message: string; status: number | null };
 
-export type StreamActionFailure = { error: string; errors: ProblemFieldError[] };
+export type StreamActionFailure = {
+  error: string;
+  errors: ProblemFieldError[];
+  status: number | null;
+};
 
 function requireId(params: LoaderFunctionArgs["params"]): string {
   const id = params.streamId;
@@ -62,16 +77,35 @@ function requireId(params: LoaderFunctionArgs["params"]): string {
   return id;
 }
 
-export const streamsListLoader = (api: Client) => (): Promise<StreamsListData> => listStreams(api);
+function notFound(): ApiError {
+  return new ApiError(404, "Stream not found.");
+}
+
+/** Reads that only make sense for owned streams (edit page, status polling). */
+async function getOwnedStream(api: Client, id: string): Promise<Stream> {
+  const stream = await getStream(api, id);
+  if (stream.shared) throw notFound();
+  return stream;
+}
+
+/** Streams shared with the caller are hidden entirely while sharing is switched off. */
+export const streamsListLoader =
+  (api: Client, { sharingEnabled }: StreamLoaderOptions) =>
+  async (): Promise<StreamsListData> => {
+    const list = await listStreams(api);
+    return sharingEnabled ? list : { ...list, streams: list.streams.filter((s) => !s.shared) };
+  };
 
 export const streamBuilderLoader =
   (api: Client, { sharingEnabled }: StreamLoaderOptions) =>
   async ({ params, request }: LoaderFunctionArgs): Promise<StreamBuilderData> => {
     const devicesRequest = fetchAllDevices(api).catch(() => [] as OwnerDevice[]);
-    const streamRequest = params.streamId ? getStream(api, params.streamId) : Promise.resolve(null);
-    // Only owners can list shares; skip the call for a stream shared with the caller.
+    const streamRequest = params.streamId
+      ? getOwnedStream(api, params.streamId)
+      : Promise.resolve(null);
+    // Only owners can list shares; a stream shared with the caller never gets here (404 above).
     const sharesRequest = streamRequest.then((stream) =>
-      sharingEnabled && stream && !stream.shared ? settle(() => listShares(api, stream.id)) : null,
+      sharingEnabled && stream ? settle(() => listShares(api, stream.id)) : null,
     );
     // A failed stream read is thrown below; this derived promise must not become unhandled.
     sharesRequest.catch(() => undefined);
@@ -127,11 +161,13 @@ export const streamDetailLoader =
       messagesRequest,
       sharesRequest,
     ]);
-    return { stream, messages, shares };
+    if (!stream.shared) return { shared: false, stream, messages, shares };
+    if (!sharingEnabled) throw notFound();
+    return { shared: true, stream, messages };
   };
 
 /** Everything except 401 becomes data, so one failed poll or fetch never replaces the page. */
-async function settle<T>(read: () => Promise<T>): Promise<FetchOutcome<T>> {
+export async function settle<T>(read: () => Promise<T>): Promise<FetchOutcome<T>> {
   try {
     return { ok: true, data: await read() };
   } catch (error) {
@@ -151,7 +187,7 @@ export const streamMessagesLoader =
 export const streamStatusLoader =
   (api: Client) =>
   ({ params }: LoaderFunctionArgs): Promise<FetchOutcome<Stream>> =>
-    settle(() => getStream(api, requireId(params)));
+    settle(() => getOwnedStream(api, requireId(params)));
 
 export async function runMutation<T>(mutate: () => Promise<T>): Promise<T | StreamActionFailure> {
   try {
@@ -162,6 +198,7 @@ export async function runMutation<T>(mutate: () => Promise<T>): Promise<T | Stre
     return {
       error: message,
       errors: error instanceof ApiError ? (error.problem?.errors ?? []) : [],
+      status: error instanceof ApiError ? error.status : null,
     };
   }
 }
