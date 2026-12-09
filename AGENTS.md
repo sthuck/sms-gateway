@@ -15,10 +15,9 @@ SMS Gateway forwards incoming SMS from an Android app to a self-hosted backend w
   - **Web UI (`web/`):** React 19 + TypeScript + Vite SPA with OIDC login, device pairing (QR + short code + polling), inbox (filters, decrypted body search, cursor pagination, message detail/delete), devices (list/rename/revoke), PAT management (create once / revoke), and streams (list with backfill status badge, stream builder with debounced live match preview, detail with member messages/edit/delete).
   - **Android (`android/`):** Kotlin + Jetpack Compose + Hilt + Room (v4) + WorkManager app (`com.sthuck.smsgateway`): `SmsReceiver` + multipart PDU reassembly, Room outbox + `content_key_counters`, WorkManager batch uploader (`≤100` msgs / `≤1 MiB`), Android Keystore ES256 signing, QR / deep-link (`smsgw://pair`) pairing, `specialUse` keepalive foreground service, and signed GitHub Releases + Obtainium pipeline.
 - **Stubs / Deferred:**
-  - Helm/Cloudflare MCP enablement — STH-93.
   - `backend/src/adapters/queue-pgboss/handlers/stream-reclassify.ts`: stub (historical backfill / reclassify is STH-17). Live `message.created` classification is implemented (STH-24).
   - `POST /v1/devices/me/heartbeat`: draft contract only (`docs/contracts/device-heartbeat-draft.md`); Android `BuildConfig.HEARTBEAT_ENABLED` is `false`.
-  - Web UI deployment in Helm (`deploy/helm/sms-gateway/` currently deploys API, worker, and MCP only).
+  - Web UI is served from the API image (`WEB_DIST_DIR`); there is no separate Web Deployment in Helm.
 
 ## Monorepo Layout
 
@@ -177,6 +176,7 @@ Before pushing, walk this list. **Every PR body must answer it under a `Self-che
 - **(e) Behaviour or validation change?** grep `web/` and `android/` for affected callers and update them in the same change or call out the follow-up (#24 and STH-105: the backend started rejecting empty `rules_json` and the web builder still allowed saving it).
 - **(f) Caps and rate limits that read and then write** need a lock or a constraint, not just a `COUNT(*)` followed by an `INSERT`. Name the one you used in the Self-check (row lock, advisory lock, unique index, `FOR UPDATE` on a bucket row, and so on).
 - **(g) Web.** The same checks apply to frontend code. Never show data the API did not intend to show (for example rules, device, SIM or match info on a shared stream, or whether an invitee has an account), even if a response happens to include it.
+- **(h) Backend CI on the merging head (STH-81).** A contract-only (or docs/helm-only) change can skip the path-filtered Backend job. Before merge, confirm Backend CI actually ran on the merging head when the PR touches runtime behaviour that Backend tests cover — or that a follow-up Backend run is green on that SHA.
 
 Review workflow: report a PR to the reviewer as soon as it is open, without waiting for CI. Approval still requires green CI.
 
@@ -223,4 +223,4 @@ Review workflow: report a PR to the reviewer as soon as it is open, without wait
 As a repository convention, keep the footer below updated with the latest git commit hash this file reflects whenever `AGENTS.md` is edited.
 
 ---
-Last updated at commit: `687a31a7d175ef6a622b82315c9ddb2405c69e19` (`687a31a` — feat(mcp): list_streams, get_stream_messages, search_stream tools (STH-34))
+Last updated at commit: `c1821781a3de3d2e06ea2320b07385a3bd825038` (`c182178` — feat(mcp): Helm, Cloudflare Access docs, MCP hardening (STH-93))

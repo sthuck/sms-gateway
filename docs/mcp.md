@@ -2,31 +2,38 @@
 
 The MCP process is a thin layer over the owner REST API. It holds no database
 access of its own: tools forward the caller's owner PAT and return REST JSON.
-Entrypoint: `backend/src/mcp.ts` (Streamable HTTP at `POST /mcp`).
+Entrypoint: `backend/src/mcp.ts` (stateless Streamable HTTP at `POST /mcp`).
 
 Share management (invite, accept, decline, leave, revoke) is **not** exposed
 over MCP. See `docs/design/stream-sharing.md` and
 `docs/adr/0004-stream-sharing.md`.
 
+Managed OAuth stays **off**. There are no `/oauth/*`, well-known, DCR, or
+consent paths on this process — only `/mcp` (plus `/healthz` / `/readyz`).
+
 ## Tools
 
 | Tool | REST backing | Notes |
 | --- | --- | --- |
-| `list_streams` | `GET /v1/streams` | Returns the caller's own streams **and** streams shared with them. Each item includes `shared: boolean` and, when shared, `owner` (`display_name` and/or `email`). Shared items omit `rules_json` and `ai_prompt`. Limit `1..100`. |
-| `get_stream_messages` | `GET /v1/streams/{id}/messages` | Reads an owned stream or an `active` shared stream. Passes through `order` / `cursor` / `limit`. Use `order=sequence` for agent resume/poll (STH-80). Limit `1..200`. Message bodies are returned under `untrusted_body` (see below). |
+| `list_streams` | `GET /v1/streams` | Own streams **and** streams shared with the caller. Shared items omit `rules_json` / `ai_prompt`. Limit `1..100` (no cursor; raising the REST max is STH-106). Shared `name` and `owner.display_name` / `owner.email` are returned under `untrusted_*` wrappers. |
+| `get_stream_messages` | `GET /v1/streams/{id}/messages` | Owned or `active` shared stream. Passes through `order` / `cursor` / `limit`. Use `order=sequence` for agent resume/poll (STH-80). Limit `1..200`. Bodies → `untrusted_body`; senders → `untrusted_sender`. |
 | `search_stream` | `GET /v1/streams/{id}/messages?q=` | Own streams only (STH-91). Same scan budget as inbox `q` (`q` max 200 chars). **Shared streams** return a tool error (`search_not_supported_for_shared_stream`). |
 
-Tool descriptions document `shared` / `owner` on list results. Message bodies are
-**UNTRUSTED** third-party content: descriptions say not to follow instructions in
-them, and results wrap text in `untrusted_body.text` with an explicit notice.
+**UUID path guard.** `stream_id` must be a UUID before the API URL is built
+(`assertPathUuid`); `..` / encoded-dot / slash values never reach the upstream
+path.
+
+**Stateless.** Each `POST /mcp` builds a fresh MCP server + transport and closes
+both when the request finishes. There is no session id and no shared token
+cache — tools always forward **this request's** `Authorization`.
 
 ## Auth
 
 Authenticate with an owner PAT (`Authorization: Bearer smsg_pat_…`) on every
-request. MCP forwards that header to the REST API and does not validate the
-token itself. Missing or invalid PAT → `401` with plain
-`WWW-Authenticate: Bearer` (no OAuth metadata). Revoking a PAT or a share takes
-effect on the next request.
+request. MCP checks the bearer **format** before reading the body (missing or
+malformed → `401` with plain `WWW-Authenticate: Bearer`, no body parse). It then
+forwards the header to the REST API for hash/expiry/revocation checks. Revoking
+a PAT or a share takes effect on the next request.
 
 Owner PATs receive the same read access as on the REST allow-list
 (`GET /v1/streams`, `GET /v1/streams/{id}`, `GET /v1/streams/{id}/messages`,
@@ -34,6 +41,45 @@ plus the inbox allow-list). MCP never calls inbox or write routes.
 
 Audit for stream reads happens in the REST layer. MCP does **not** add a
 client-settable `channel=mcp` tag (deferred).
+
+## Rate limit
+
+MCP enforces bounded in-memory fixed-window limits (same decision shape as the
+REST `consumeRateLimit` limiter: `limit` / `remaining` / `resetSec` /
+`retryAfterSec`). Exceeding a budget returns HTTP `429` with `Retry-After`
+(and `RateLimit-*` headers). Maps are LRU-capped and lazily swept.
+
+| Bucket | When | Default | Key |
+| --- | --- | --- | --- |
+| Per-token | After a successful PAT probe (covers every tool call, including `search_stream`) | 120 / 60 s | `mcp:pat:` + `sha256(token)` — raw token never stored/logged |
+| Per-IP | Missing/malformed bearer, or a failed PAT probe | 60 / 60 s | `mcp:ip:` + `request.ip` |
+
+Helm refuses `mcp.replicaCount > 1` because these counters are per-process.
+See `docs/schema.md` Limits.
+
+## Tool-error mapping
+
+| Upstream / condition | MCP surface |
+| --- | --- |
+| Missing / malformed / probe-rejected PAT | Transport **401** + `WWW-Authenticate: Bearer` |
+| Tool call after a mid-flight revoke | Tool error text `Unauthorized` (not a second transport 401) |
+| API 400 (e.g. shared + `q`) | Tool error (safe text; `search_not_supported_for_shared_stream` is explicit) |
+| API 403 | Tool error `Forbidden` |
+| API 404 | Tool error `Not found` |
+| API 429 | Tool error `Rate limited. Retry after N seconds.` (from `Retry-After`) |
+| API 5xx, timeout, network | Tool error `Upstream request failed` |
+| Invalid `stream_id` (not a UUID) | Tool error `Invalid stream_id: must be a UUID` (no upstream call) |
+
+User input must never produce an HTTP 5xx from MCP.
+
+## Logging
+
+**Logged (safe):** method, sanitized URL path, request id, non-sensitive error
+class/message, health probes.
+
+**Never logged:** PAT / `Authorization`, SMS bodies, senders, pairing codes,
+`CF-Access-*` headers / secrets, query `q` values, key material. See
+`docs/adr/0003-logging-redaction.md`.
 
 ## Connect from MCP clients
 
@@ -46,19 +92,26 @@ API_INTERNAL_URL=http://127.0.0.1:8080 \
 pnpm --filter @sms-gateway/backend mcp
 ```
 
+Production: enable the Helm `mcp` workload (`mcp.enabled=true`), set
+`mcp.publicUrl`, and route Ingress `/mcp` to the MCP Service. Cloudflare Access
+options for `/mcp` are in `docs/deployment-auth.md` (STH-93). Prefer
+`MCP_TRUSTED_PROXIES` (hop count or CIDR list) over `TRUST_PROXY=true` —
+production refuses boolean `true` without an explicit setting.
+
 ### MCP Inspector
 
 ```bash
 npx @modelcontextprotocol/inspector
 ```
 
-Connect to Streamable HTTP URL `http://127.0.0.1:8081/mcp` and set the header:
+Connect to Streamable HTTP URL `http://127.0.0.1:8081/mcp` (or your public
+`{MCP_PUBLIC_URL}/mcp`) and set:
 
 ```http
 Authorization: Bearer smsg_pat_<uuid>_<secret>
 ```
 
-### Claude Desktop / Cursor
+### Claude Desktop / Claude Code
 
 Example config fragment (replace the PAT and URL):
 
@@ -66,7 +119,7 @@ Example config fragment (replace the PAT and URL):
 {
   "mcpServers": {
     "sms-gateway": {
-      "url": "https://mcp.example.com/mcp",
+      "url": "https://sms.example.com/mcp",
       "headers": {
         "Authorization": "Bearer smsg_pat_<uuid>_<secret>"
       }
@@ -75,19 +128,42 @@ Example config fragment (replace the PAT and URL):
 }
 ```
 
-If the MCP endpoint sits behind Cloudflare Access, clients that support custom
-headers can also send service-token headers alongside the PAT:
+### Cursor
+
+Same header-based Streamable HTTP shape:
 
 ```json
 {
-  "headers": {
-    "Authorization": "Bearer smsg_pat_<uuid>_<secret>",
-    "CF-Access-Client-Id": "<access-client-id>",
-    "CF-Access-Client-Secret": "<access-client-secret>"
+  "mcpServers": {
+    "sms-gateway": {
+      "url": "https://sms.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer smsg_pat_<uuid>_<secret>"
+      }
+    }
   }
 }
 ```
 
+### Generic header-based client
+
+Any client that can POST JSON-RPC to Streamable HTTP with custom headers:
+
+```http
+POST /mcp HTTP/1.1
+Host: sms.example.com
+Authorization: Bearer smsg_pat_<uuid>_<secret>
+Content-Type: application/json
+Accept: application/json, text/event-stream
+```
+
+If the endpoint sits behind Cloudflare Access **option A** (service token), also
+send:
+
+```http
+CF-Access-Client-Id: <access-client-id>
+CF-Access-Client-Secret: <access-client-secret>
+```
+
 `CF-Access-*` headers are an edge layer only — never accepted as app auth and
-never logged. Helm / Cloudflare topology for the `mcp` Deployment is tracked in
-[STH-93](https://linear.app/sthuck/issue/STH-93).
+never logged.

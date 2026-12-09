@@ -1,4 +1,7 @@
 {{- if .Values.mcp.enabled }}
+{{- if gt (.Values.mcp.replicaCount | int) 1 }}
+{{- fail "mcp.replicaCount must be 1: the MCP rate limiter is in-memory and does not share counters across replicas (STH-93/STH-108)" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -37,6 +40,10 @@ spec:
             {{- toYaml .Values.mcp.command | nindent 12 }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: mcp
+              containerPort: {{ .Values.mcp.service.port }}
+              protocol: TCP
           envFrom:
             - configMapRef:
                 name: {{ include "sms-gateway.fullname" . }}-mcp
@@ -51,6 +58,18 @@ spec:
           volumeMounts:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.mcp.probes.liveness.path }}
+              port: mcp
+            initialDelaySeconds: {{ .Values.mcp.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.mcp.probes.liveness.periodSeconds }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.mcp.probes.readiness.path }}
+              port: mcp
+            initialDelaySeconds: {{ .Values.mcp.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.mcp.probes.readiness.periodSeconds }}
           resources:
             {{- toYaml .Values.mcp.resources | nindent 12 }}
       {{- with .Values.extraVolumes }}

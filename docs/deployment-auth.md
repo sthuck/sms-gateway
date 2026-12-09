@@ -209,3 +209,69 @@ re-pairing devices:
    entry if a new device record was created.
 4. Once all devices and agent scripts have migrated to the new credentials,
    remove/revoke the old Cloudflare Access service token from the Access policy.
+
+## Cloudflare Access for MCP `/mcp` (STH-93)
+
+Only `/mcp` needs to be reachable by MCP clients (plus the process health
+probes on the MCP Service, which stay cluster-internal). Managed OAuth stays
+**off**. There are no `/oauth/*`, `/.well-known/oauth-*`, DCR, or consent Bypass
+paths.
+
+Aviad chooses between the two options below. **Default: (A)** when the MCP
+clients in use can set custom headers; otherwise **(B)**.
+
+### Option A — service-token headers (preferred when clients support headers)
+
+MCP clients send Cloudflare Access service-token headers **in addition to** the
+owner PAT:
+
+```http
+Authorization: Bearer smsg_pat_<uuid>_<secret>
+CF-Access-Client-Id: <access-client-id>
+CF-Access-Client-Secret: <access-client-secret>
+```
+
+- Access policy: require a valid service token (or IdP session) for the hostname
+  — **no path Bypass** for `/mcp`.
+- App auth is unchanged: the PAT is still required; `CF-Access-*` is never
+  accepted as application authentication and is never logged
+  (`docs/adr/0003-logging-redaction.md`).
+- Residual risk: clients that cannot set custom headers cannot connect. A
+  leaked service token + PAT still authenticates until both are rotated.
+
+### Option B — path-scoped Access Bypass on `/mcp` only
+
+Create a Cloudflare Access policy that **Bypasses** only:
+
+| Bypass path | Notes |
+| --- | --- |
+| `/mcp` | Exact Streamable HTTP endpoint (Ingress path → MCP Service) |
+| `/mcp/*` | Only if your Access path matcher needs a trailing-wildcard form; the app serves `POST /mcp` with no subpaths today |
+
+Everything else on the hostname (`/`, `/v1/*`, Web UI, OIDC callbacks) stays
+behind Access.
+
+- The owner PAT is **still required** by the app (format gate before body parse,
+  then upstream probe).
+- App limits: per-token buckets exist only after a successful PAT probe; missing
+  / malformed / failed-probe traffic is limited per client IP (see
+  `docs/schema.md` Limits). **A per-token limit cannot stop a random-token
+  flood** — each distinct well-formed token still triggers an upstream PAT
+  probe until the per-IP budget is exhausted.
+- A Cloudflare **WAF per-IP rate-limit rule on `/mcp` is REQUIRED** for option
+  B (not optional): it bounds probe amplification and random-token floods
+  before they reach the app. Example: rate by client IP (or JA3) on path
+  `/mcp`.
+- Residual risk: `/mcp` is reachable from the internet without edge identity.
+  Anyone who obtains a PAT can call tools until the token is revoked; WAF +
+  app IP/token limits are the remaining controls. Do **not** Bypass `/v1/*` or
+  the rest of the hostname.
+
+### Helm wiring
+
+Enable the MCP Deployment (`mcp.enabled=true`), set `mcp.publicUrl`, and ensure
+Ingress includes the `/mcp` → MCP Service path (rendered automatically when both
+`ingress.enabled` and `mcp.enabled` are true). MCP ConfigMap carries
+`MCP_PUBLIC_URL`, `API_INTERNAL_URL` (cluster DNS of the API Service),
+`MCP_ALLOWED_ORIGINS`, `TRUST_PROXY` / `MCP_TRUSTED_PROXIES`, and
+`MCP_RATE_LIMIT_*`. **No `DATABASE_URL`** on MCP.

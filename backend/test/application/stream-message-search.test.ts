@@ -37,13 +37,17 @@ class CountingBodyCodec implements BodyCodec {
   }
 }
 
-class SlowBodyCodec implements BodyCodec {
-  constructor(private readonly delayMs: number) {}
+/** Advances a shared fake clock on each decode — no wall-clock sleeps. */
+class ClockSteppingBodyCodec implements BodyCodec {
+  constructor(
+    private readonly clock: { nowMs: number },
+    private readonly stepMs: number,
+  ) {}
   async encode(ctx: BodyCodecContext, plaintext: string): Promise<Uint8Array> {
     return codec.encode(ctx, plaintext);
   }
   async decode(ctx: BodyCodecContext, ciphertext: Uint8Array): Promise<string> {
-    await new Promise((resolve) => setTimeout(resolve, this.delayMs));
+    this.clock.nowMs += this.stepMs;
     return codec.decode(ctx, ciphertext);
   }
 }
@@ -56,6 +60,7 @@ function listMessages(
     searchBudgetMs?: number;
     bodyCodec?: BodyCodec;
     shareReadRateLimiter?: ShareReadRateLimiter;
+    now?: () => number;
   } = {},
 ) {
   return new ListStreamMessages({
@@ -65,6 +70,7 @@ function listMessages(
     shareReadRateLimiter: overrides.shareReadRateLimiter ?? new AllowAllShareReads(),
     ...(overrides.maxSearchScan !== undefined ? { maxSearchScan: overrides.maxSearchScan } : {}),
     ...(overrides.searchBudgetMs !== undefined ? { searchBudgetMs: overrides.searchBudgetMs } : {}),
+    ...(overrides.now !== undefined ? { now: overrides.now } : {}),
   });
 }
 
@@ -307,10 +313,12 @@ describe("ListStreamMessages body search (STH-91)", () => {
       });
     }
 
+    const clock = { nowMs: 0 };
     const list = listMessages(streams, new MemoryShareRepository(), {
-      bodyCodec: new SlowBodyCodec(40),
+      bodyCodec: new ClockSteppingBodyCodec(clock, 40),
       searchBudgetMs: 50,
       maxSearchScan: 500,
+      now: () => clock.nowMs,
     });
     const page1 = await list.execute({ ownerId: OWNER, streamId, q: "needle", limit: 10 });
     expect(page1.messages.map((m) => m.body)).not.toContain("needle-late");
@@ -325,6 +333,52 @@ describe("ListStreamMessages body search (STH-91)", () => {
         streamId,
         q: "needle",
         limit: 10,
+        cursor,
+      });
+      found.push(...page.messages.map((m) => m.body));
+      cursor = page.nextCursor;
+      pages += 1;
+    }
+    expect(found).toContain("needle-late");
+    expect(pages).toBeGreaterThan(1);
+  });
+
+  it("empty sequence+q page still returns a resume next_cursor past the scanned window", async () => {
+    const streams = new MemoryStreamRepository();
+    const streamId = await createOwnedStream(streams);
+    for (let i = 0; i < 6; i += 1) {
+      await seedMember(streams, streamId, {
+        id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+        body: i === 5 ? "needle-late" : `other-${i}`,
+        receivedAt: new Date(Date.UTC(2026, 0, 1, 12, 0, i)),
+        membershipSeq: i + 1,
+      });
+    }
+
+    const list = listMessages(streams, new MemoryShareRepository(), {
+      maxSearchScan: 3,
+      searchBudgetMs: 60_000,
+    });
+    const page1 = await list.execute({
+      ownerId: OWNER,
+      streamId,
+      q: "needle",
+      limit: 10,
+      order: "sequence",
+    });
+    expect(page1.messages).toEqual([]);
+    expect(page1.nextCursor).toBeTruthy();
+
+    const found: string[] = [];
+    let cursor = page1.nextCursor;
+    let pages = 1;
+    while (cursor && !found.includes("needle-late") && pages < 6) {
+      const page = await list.execute({
+        ownerId: OWNER,
+        streamId,
+        q: "needle",
+        limit: 10,
+        order: "sequence",
         cursor,
       });
       found.push(...page.messages.map((m) => m.body));

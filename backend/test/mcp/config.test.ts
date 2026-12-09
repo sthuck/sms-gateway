@@ -1,5 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { loadMcpConfig } from "../../src/adapters/mcp/config.js";
+import { describe, expect, it } from "vitest";
+import {
+  isCatchAllCidr,
+  loadMcpConfig,
+  MCP_MAX_TRUST_PROXY_HOPS,
+  resolveMcpTrustProxy,
+} from "../../src/adapters/mcp/config.js";
 
 const REQUIRED = {
   MCP_PUBLIC_URL: "https://mcp.example.com",
@@ -7,10 +12,6 @@ const REQUIRED = {
 };
 
 describe("loadMcpConfig", () => {
-  afterEach(() => {
-    // no process.env mutation in these tests
-  });
-
   it("loads required URLs and defaults without DATABASE_URL", () => {
     const config = loadMcpConfig({
       ...REQUIRED,
@@ -22,6 +23,11 @@ describe("loadMcpConfig", () => {
     expect(config.allowedOrigins).toEqual([]);
     expect(config.bodyLimitBytes).toBe(1_048_576);
     expect(config.upstreamTimeoutMs).toBe(5_000);
+    expect(config.rateLimitPerToken).toBe(120);
+    expect(config.rateLimitWindowSec).toBe(60);
+    expect(config.rateLimitPerIp).toBe(60);
+    expect(config.rateLimitMaxBuckets).toBe(4_096);
+    expect(config.trustProxy).toBe(false);
   });
 
   it("parses MCP_ALLOWED_ORIGINS and strips trailing slashes on URLs", () => {
@@ -53,5 +59,130 @@ describe("loadMcpConfig", () => {
         NODE_ENV: "test",
       }),
     ).toThrow(/Invalid MCP configuration/);
+  });
+
+  it("M1: production refuses TRUST_PROXY=true without an explicit trusted-proxy setting", () => {
+    expect(() =>
+      loadMcpConfig({
+        ...REQUIRED,
+        NODE_ENV: "production",
+        TRUST_PROXY: "true",
+      }),
+    ).toThrow(/TRUST_PROXY=true is refused in production/);
+  });
+
+  it("M1: production allows TRUST_PROXY hop count within the max", () => {
+    const config = loadMcpConfig({
+      ...REQUIRED,
+      NODE_ENV: "production",
+      TRUST_PROXY: "1",
+    });
+    expect(config.trustProxy).toBe(1);
+  });
+
+  it("M1: production allows MCP_TRUSTED_PROXIES CIDR list (wins over TRUST_PROXY=true)", () => {
+    const config = loadMcpConfig({
+      ...REQUIRED,
+      NODE_ENV: "production",
+      TRUST_PROXY: "true",
+      MCP_TRUSTED_PROXIES: "10.0.0.0/8,172.16.0.0/12",
+    });
+    expect(config.trustProxy).toEqual(["10.0.0.0/8", "172.16.0.0/12"]);
+  });
+
+  it("M1: TRUST_PROXY=false keeps the socket peer (boolean false)", () => {
+    const config = loadMcpConfig({
+      ...REQUIRED,
+      NODE_ENV: "production",
+      TRUST_PROXY: "false",
+    });
+    expect(config.trustProxy).toBe(false);
+  });
+
+  it("M2: production refuses catch-all IPv4 CIDR 0.0.0.0/0", () => {
+    expect(() =>
+      loadMcpConfig({
+        ...REQUIRED,
+        NODE_ENV: "production",
+        TRUST_PROXY: "0.0.0.0/0",
+      }),
+    ).toThrow(/catch-all CIDR/);
+  });
+
+  it("M2: production refuses catch-all IPv6 CIDR ::/0", () => {
+    expect(() =>
+      loadMcpConfig({
+        ...REQUIRED,
+        NODE_ENV: "production",
+        MCP_TRUSTED_PROXIES: "::/0",
+      }),
+    ).toThrow(/catch-all CIDR/);
+  });
+
+  it("M2: production refuses hop counts above the max", () => {
+    expect(() =>
+      loadMcpConfig({
+        ...REQUIRED,
+        NODE_ENV: "production",
+        TRUST_PROXY: String(MCP_MAX_TRUST_PROXY_HOPS + 1),
+      }),
+    ).toThrow(new RegExp(`exceeds max ${MCP_MAX_TRUST_PROXY_HOPS}`));
+  });
+
+  it("M2: unset NODE_ENV is treated as production for trust-proxy checks", () => {
+    expect(() =>
+      loadMcpConfig({
+        ...REQUIRED,
+        TRUST_PROXY: "true",
+      }),
+    ).toThrow(/refused in production/);
+    const config = loadMcpConfig({
+      ...REQUIRED,
+      TRUST_PROXY: "1",
+    });
+    expect(config.NODE_ENV).toBe("production");
+    expect(config.trustProxy).toBe(1);
+  });
+
+  it("parses rate-limit env overrides", () => {
+    const config = loadMcpConfig({
+      ...REQUIRED,
+      NODE_ENV: "test",
+      MCP_RATE_LIMIT_PER_TOKEN: "5",
+      MCP_RATE_LIMIT_WINDOW_SEC: "30",
+      MCP_RATE_LIMIT_PER_IP: "7",
+      MCP_RATE_LIMIT_IP_WINDOW_SEC: "15",
+      MCP_RATE_LIMIT_MAX_BUCKETS: "64",
+    });
+    expect(config.rateLimitPerToken).toBe(5);
+    expect(config.rateLimitWindowSec).toBe(30);
+    expect(config.rateLimitPerIp).toBe(7);
+    expect(config.rateLimitIpWindowSec).toBe(15);
+    expect(config.rateLimitMaxBuckets).toBe(64);
+  });
+});
+
+describe("resolveMcpTrustProxy", () => {
+  it("refuses boolean true only when enforcing production rules", () => {
+    expect(() =>
+      resolveMcpTrustProxy({
+        nodeEnv: "production",
+        trustProxyRaw: "true",
+        trustedProxiesRaw: "",
+      }),
+    ).toThrow(/refused in production/);
+    expect(
+      resolveMcpTrustProxy({
+        nodeEnv: "development",
+        trustProxyRaw: "true",
+        trustedProxiesRaw: "",
+      }),
+    ).toBe(true);
+  });
+
+  it("isCatchAllCidr detects 0.0.0.0/0 and ::/0", () => {
+    expect(isCatchAllCidr("0.0.0.0/0")).toBe(true);
+    expect(isCatchAllCidr("::/0")).toBe(true);
+    expect(isCatchAllCidr("10.0.0.0/8")).toBe(false);
   });
 });

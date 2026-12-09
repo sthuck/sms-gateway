@@ -29,16 +29,19 @@ export async function scanDecryptFilter<TRow, TMatch>(options: {
   budgetMs: number;
   decode: (row: TRow) => Promise<string>;
   toMatch: (row: TRow, body: string) => TMatch;
+  /** Optional clock (epoch ms) for deterministic budget tests. */
+  now?: () => number;
 }): Promise<BodySearchScanResult<TMatch, TRow>> {
   const { rows, limit, qLower, budgetMs, decode, toMatch } = options;
+  const clock = options.now ?? Date.now;
   const hasText = qLower.length > 0;
   const matched: TMatch[] = [];
   let lastScanned: TRow | undefined;
   let hitBudget = false;
-  const startedAt = Date.now();
+  const startedAt = clock();
 
   for (const row of rows) {
-    if (hasText && Date.now() - startedAt >= budgetMs) {
+    if (hasText && clock() - startedAt >= budgetMs) {
       hitBudget = true;
       break;
     }

@@ -45,6 +45,8 @@ export type ListStreamMessagesDeps = {
   maxSearchScan?: number;
   /** Test override for `MESSAGE_SEARCH_BUDGET_MS`. */
   searchBudgetMs?: number;
+  /** Test override clock (epoch ms) for deterministic search budget tests. */
+  now?: () => number;
 };
 
 export type ListStreamMessagesInput = {
@@ -311,6 +313,7 @@ export class ListStreamMessages {
       budgetMs,
       decode: (row) => this.decodeOwnedRow(ownerId, row),
       toMatch: (row, body) => toOwnedDto(row, body),
+      ...(this.deps.now !== undefined ? { now: this.deps.now } : {}),
     });
     const hitScanCap = !scan.hitBudget && rows.length === maxScan;
     const { page, cursorSource } = resolveBodySearchPage({
@@ -360,6 +363,7 @@ export class ListStreamMessages {
       budgetMs,
       decode: (row) => this.decodeOwnedRow(ownerId, row),
       toMatch: (row, body) => toOwnedDto(row, body),
+      ...(this.deps.now !== undefined ? { now: this.deps.now } : {}),
     });
     const hitScanCap = !scan.hitBudget && rows.length === maxScan;
     const { page, cursorSource } = resolveBodySearchPage({

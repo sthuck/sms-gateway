@@ -1,4 +1,10 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
 import { describe, expect, it, beforeAll, afterAll, beforeEach } from "vitest";
 import { cruise, type ICruiseResult } from "dependency-cruiser";
 import { createRequire } from "node:module";
@@ -185,7 +191,7 @@ describe("MCP streamable HTTP transport (STH-92)", () => {
       }
     });
 
-    it("oversized body returns 413", async () => {
+    it("oversized body returns 413 when Authorization is present", async () => {
       const res = await app.inject({
         method: "POST",
         url: "/mcp",
@@ -196,6 +202,205 @@ describe("MCP streamable HTTP transport (STH-92)", () => {
         payload: "x".repeat(2048),
       });
       expect(res.statusCode).toBe(413);
+    });
+
+    it("M3: missing token returns 401 before body parse (oversized body still 401, not 413)", async () => {
+      const res = await app.inject({
+        method: "POST",
+        url: "/mcp",
+        headers: {
+          "content-type": "application/json",
+        },
+        payload: "x".repeat(2048),
+      });
+      expect(res.statusCode).toBe(401);
+      expect(res.headers["www-authenticate"]).toBe(MCP_WWW_AUTHENTICATE);
+    });
+
+    it("M3: never-ending body with no token still gets a fast 401", async () => {
+      const listening = await buildMcpApp(mcpConfig());
+      const baseUrl = await listen(listening);
+      try {
+        const url = new URL(`${baseUrl}/mcp`);
+        const started = Date.now();
+        const status = await new Promise<number>((resolve, reject) => {
+          let settled = false;
+          const state: { req?: ReturnType<typeof httpRequest> } = {};
+          const finish = (fn: () => void) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            state.req?.destroy();
+            fn();
+          };
+          const timer = setTimeout(() => {
+            finish(() => reject(new Error("401 did not arrive within 500ms")));
+          }, 500);
+          state.req = httpRequest(
+            {
+              hostname: url.hostname,
+              port: url.port,
+              path: url.pathname,
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                // No Authorization — must 401 without waiting on the body.
+                "transfer-encoding": "chunked",
+              },
+            },
+            (res) => {
+              res.resume();
+              finish(() => resolve(res.statusCode ?? 0));
+            },
+          );
+          state.req.on("error", (err) => {
+            finish(() => reject(err));
+          });
+          // Write a first chunk then never end the request body.
+          state.req.write('{"jsonrpc":"2.0","id":1,"method":"tools/list"');
+        });
+        expect(status).toBe(401);
+        expect(Date.now() - started).toBeLessThan(500);
+      } finally {
+        await listening.close();
+      }
+    });
+  });
+
+  describe("rate limits (STH-108)", () => {
+    it("returns 429 with Retry-After after the per-token budget is exhausted (post-probe)", async () => {
+      const stub = await startStubApi((_req, res) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ streams: [] }));
+      });
+      const limited = await buildMcpApp(
+        mcpConfig({
+          API_INTERNAL_URL: stub.baseUrl,
+          MCP_RATE_LIMIT_PER_TOKEN: "2",
+          MCP_RATE_LIMIT_WINDOW_SEC: "60",
+        }),
+        {
+          apiClient: new GatewayApiClient({ baseUrl: stub.baseUrl, timeoutMs: 200 }),
+        },
+      );
+      try {
+        await limited.ready();
+        for (let i = 0; i < 2; i += 1) {
+          const ok = await limited.inject({
+            method: "POST",
+            url: "/mcp",
+            headers: {
+              "content-type": "application/json",
+              accept: "application/json, text/event-stream",
+              authorization: VALID_AUTH,
+            },
+            payload: { jsonrpc: "2.0", id: i, method: "tools/list", params: {} },
+          });
+          expect(ok.statusCode, `call ${i}`).toBe(200);
+        }
+        const denied = await limited.inject({
+          method: "POST",
+          url: "/mcp",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            authorization: VALID_AUTH,
+          },
+          payload: { jsonrpc: "2.0", id: 99, method: "tools/list", params: {} },
+        });
+        expect(denied.statusCode).toBe(429);
+        expect(denied.headers["retry-after"]).toBeTruthy();
+        expect(Number(denied.headers["retry-after"])).toBeGreaterThan(0);
+        expect(denied.headers["ratelimit-limit"]).toBe("2");
+        expect(denied.json()).toMatchObject({
+          jsonrpc: "2.0",
+          error: { code: -32000, message: "Rate limited" },
+        });
+      } finally {
+        await limited.close();
+        await closeServer(stub.server);
+      }
+    });
+
+    it("failed-probe flood from one IP gets a uniform 429", async () => {
+      const stub = await startStubApi((_req, res) => {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ code: "unauthorized" }));
+      });
+      const limited = await buildMcpApp(
+        mcpConfig({
+          API_INTERNAL_URL: stub.baseUrl,
+          MCP_RATE_LIMIT_PER_IP: "2",
+          MCP_RATE_LIMIT_IP_WINDOW_SEC: "60",
+        }),
+        {
+          apiClient: new GatewayApiClient({ baseUrl: stub.baseUrl, timeoutMs: 200 }),
+        },
+      );
+      try {
+        await limited.ready();
+        for (let i = 0; i < 2; i += 1) {
+          const pat = `smsg_pat_550e8400-e29b-41d4-a716-44665544000${i}_secret_value_${i}`;
+          const res = await limited.inject({
+            method: "POST",
+            url: "/mcp",
+            headers: {
+              "content-type": "application/json",
+              accept: "application/json, text/event-stream",
+              authorization: `Bearer ${pat}`,
+            },
+            payload: { jsonrpc: "2.0", id: i, method: "tools/list", params: {} },
+          });
+          expect(res.statusCode, `probe ${i}`).toBe(401);
+          expect(res.headers["www-authenticate"]).toBe(MCP_WWW_AUTHENTICATE);
+        }
+        const denied = await limited.inject({
+          method: "POST",
+          url: "/mcp",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            authorization: "Bearer smsg_pat_550e8400-e29b-41d4-a716-446655440099_other",
+          },
+          payload: { jsonrpc: "2.0", id: 99, method: "tools/list", params: {} },
+        });
+        expect(denied.statusCode).toBe(429);
+        expect(denied.headers["retry-after"]).toBeTruthy();
+        expect(denied.json()).toMatchObject({
+          error: { message: "Rate limited" },
+        });
+      } finally {
+        await limited.close();
+        await closeServer(stub.server);
+      }
+    });
+
+    it("empty body with a valid PAT returns 400 (not 401)", async () => {
+      const stub = await startStubApi((_req, res) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ streams: [] }));
+      });
+      const app = await buildMcpApp(mcpConfig({ API_INTERNAL_URL: stub.baseUrl }), {
+        apiClient: new GatewayApiClient({ baseUrl: stub.baseUrl, timeoutMs: 200 }),
+      });
+      try {
+        await app.ready();
+        const res = await app.inject({
+          method: "POST",
+          url: "/mcp",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            authorization: VALID_AUTH,
+          },
+          payload: "",
+        });
+        expect(res.statusCode).toBe(400);
+        expect(res.headers["www-authenticate"]).toBeUndefined();
+      } finally {
+        await app.close();
+        await closeServer(stub.server);
+      }
     });
   });
 
@@ -410,6 +615,8 @@ describe("MCP streamable HTTP transport (STH-92)", () => {
       expect(blob).not.toMatch(/Authorization\s*:/i);
       expect(blob).not.toContain("should-not-appear");
       expect(blob).not.toContain("smsg_pat_");
+      expect(blob).not.toMatch(/cf-access-client-secret/i);
+      expect(blob).not.toMatch(/CF-Access-Client-Secret/);
     });
   });
 

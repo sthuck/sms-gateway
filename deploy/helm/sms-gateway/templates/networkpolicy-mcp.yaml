@@ -1,0 +1,41 @@
+{{- if and .Values.mcp.enabled .Values.mcp.networkPolicy.enabled }}
+# Example NetworkPolicy: MCP may egress only to the API Service and cluster DNS.
+# Off by default (`mcp.networkPolicy.enabled: false`). Tune DNS / namespace
+# selectors for your cluster CNI before enabling in production.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "sms-gateway.fullname" . }}-mcp
+  labels:
+    {{- include "sms-gateway.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "sms-gateway.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: mcp
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "sms-gateway.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: api
+      ports:
+        - protocol: TCP
+          port: {{ .Values.api.service.port }}
+    # CoreDNS (kube-system) — adjust if your cluster uses a different DNS.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+{{- end }}

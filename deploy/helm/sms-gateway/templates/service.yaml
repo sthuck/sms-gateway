@@ -50,7 +50,7 @@ spec:
   type: {{ .Values.mcp.service.type }}
   ports:
     - port: {{ .Values.mcp.service.port }}
-      targetPort: {{ .Values.mcp.service.port }}
+      targetPort: mcp
       protocol: TCP
       name: mcp
   selector:

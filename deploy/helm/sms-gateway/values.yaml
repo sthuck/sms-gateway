@@ -187,14 +187,46 @@ migrations:
       memory: 512Mi
 
 mcp:
-  # MCP entrypoint (dist/mcp.js) is currently a stub with no tools/transport yet.
+  # Streamable HTTP MCP process (PAT-only; no DATABASE_URL). See docs/mcp.md.
   enabled: false
+  # Must stay 1: in-memory rate limiters do not share across replicas (chart fails otherwise).
   replicaCount: 1
   command: ["node", "dist/mcp.js"]
   service:
     type: ClusterIP
     port: 8081
-  # MCP stub does not expose HTTP yet; probes disabled until transport exists.
+  # Public base URL of this MCP process (required when enabled).
+  # Example: "https://sms.example.com" (clients connect to {publicUrl}/mcp).
+  publicUrl: ""
+  # Cluster-internal API base URL. Empty → http://{{ release }}-api:{{ api.service.port }}
+  apiInternalUrl: ""
+  # Comma-separated browser Origins for DNS-rebinding protection (empty = browsers denied).
+  allowedOrigins: ""
+  # Fastify trustProxy: false | hop count (1..5 in production) | non-catch-all CIDR list.
+  # Production refuses boolean true, hop counts >5, and 0.0.0.0/0 / ::/0.
+  trustProxy: "false"
+  # Explicit hop count or CIDR list (e.g. Cloudflare ranges). Wins over trustProxy when set.
+  trustedProxies: ""
+  rateLimitPerToken: "120"
+  rateLimitWindowSec: "60"
+  rateLimitPerIp: "60"
+  rateLimitIpWindowSec: "60"
+  rateLimitMaxBuckets: "4096"
+  bodyLimitBytes: "1048576"
+  upstreamTimeoutMs: "5000"
+  requestTimeoutMs: "30000"
+  probes:
+    liveness:
+      path: /healthz
+      initialDelaySeconds: 5
+      periodSeconds: 10
+    readiness:
+      path: /readyz
+      initialDelaySeconds: 5
+      periodSeconds: 10
+  # Optional example NetworkPolicy: MCP egress only to the API Service + DNS.
+  networkPolicy:
+    enabled: false
   resources:
     requests:
       cpu: 50m
@@ -202,8 +234,8 @@ mcp:
     limits:
       memory: 512Mi
 
-# Single `/` Ingress routes both the bundled Web UI and `/v1/*` API to `<release>-api`
-# on the same origin. For nginx Ingress, consider setting
+# Single hostname Ingress: `/` → API (+ bundled Web UI), `/mcp` → MCP when
+# `mcp.enabled=true`. For nginx Ingress, consider setting
 # `nginx.ingress.kubernetes.io/proxy-body-size: "2m"` for 1 MiB SMS batches, and
 # preserve the external `Host` header for ES256 device signing.
 ingress:

@@ -10,13 +10,16 @@ import {
 } from "../../src/adapters/mcp/api-client.js";
 import {
   UNTRUSTED_CONTENT_NOTICE,
+  UNTRUSTED_FIELD_NOTICE,
   mapGatewayErrorToToolResult,
   wrapUntrustedMessages,
+  wrapUntrustedStreamList,
 } from "../../src/adapters/mcp/tools.js";
 import { loadMcpConfig, type McpConfig } from "../../src/adapters/mcp/config.js";
 import { MCP_WWW_AUTHENTICATE } from "../../src/adapters/mcp/auth.js";
 import { MAX_STREAM_LIST_LIMIT } from "../../src/application/use-cases/list-streams.js";
 import { MAX_STREAM_MESSAGES_LIMIT } from "../../src/application/use-cases/list-stream-messages.js";
+import { createInMemoryFixedWindowRateLimiter } from "../../src/adapters/mcp/rate-limit.js";
 
 const PAT_A = "smsg_pat_550e8400-e29b-41d4-a716-446655440000_secret_a_value";
 const PAT_B = "smsg_pat_660e8400-e29b-41d4-a716-446655440001_secret_b_value";
@@ -308,20 +311,33 @@ describe("MCP stream tools (STH-34)", () => {
     expect(names).toEqual(["get_stream_messages", "list_streams", "search_stream"]);
   });
 
-  it("list_streams returns owned and shared streams with the caller's PAT", async () => {
+  it("list_streams returns owned and shared streams with untrusted wrapping", async () => {
     const result = await callTool("list_streams", { limit: 50 });
     expect(result.isError).not.toBe(true);
     expect(result.parsed).toMatchObject({
+      untrusted_content_notice: UNTRUSTED_FIELD_NOTICE,
       streams: [
-        { id: STREAM_ID, shared: false },
-        { id: SHARED_STREAM_ID, shared: true, owner: { display_name: "Alice" } },
+        { id: STREAM_ID, shared: false, name: "Owned" },
+        {
+          id: SHARED_STREAM_ID,
+          shared: true,
+          untrusted_name: { notice: UNTRUSTED_FIELD_NOTICE, text: "Shared inbox" },
+          owner: {
+            untrusted_display_name: { notice: UNTRUSTED_FIELD_NOTICE, text: "Alice" },
+            untrusted_email: { notice: UNTRUSTED_FIELD_NOTICE, text: "alice@example.com" },
+          },
+        },
       ],
     });
+    const shared = (result.parsed as { streams: Array<Record<string, unknown>> }).streams[1]!;
+    expect(shared.name).toBeUndefined();
+    expect((shared.owner as Record<string, unknown>).display_name).toBeUndefined();
+    expect((shared.owner as Record<string, unknown>).email).toBeUndefined();
     const toolReqs = recorded.filter((r) => r.url && !r.url.includes("limit=1"));
     expect(toolReqs.some((r) => r.authorization === AUTH_A)).toBe(true);
   });
 
-  it("get_stream_messages wraps bodies as untrusted and round-trips cursors", async () => {
+  it("get_stream_messages wraps bodies and senders as untrusted and round-trips cursors", async () => {
     const page1 = await callTool("get_stream_messages", {
       stream_id: STREAM_ID,
       order: "sequence",
@@ -331,12 +347,20 @@ describe("MCP stream tools (STH-34)", () => {
     const body1 = page1.parsed as {
       next_cursor: string;
       untrusted_content_notice: string;
-      messages: Array<{ untrusted_body: { notice: string; text: string }; body?: string }>;
+      messages: Array<{
+        untrusted_body: { notice: string; text: string };
+        untrusted_sender: { notice: string; text: string };
+        body?: string;
+        sender?: string;
+      }>;
     };
     expect(body1.untrusted_content_notice).toBe(UNTRUSTED_CONTENT_NOTICE);
     expect(body1.messages[0]?.untrusted_body.text).toContain("OTP 123456");
     expect(body1.messages[0]?.untrusted_body.notice).toBe(UNTRUSTED_CONTENT_NOTICE);
+    expect(body1.messages[0]?.untrusted_sender.text).toBeTruthy();
+    expect(body1.messages[0]?.untrusted_sender.notice).toBe(UNTRUSTED_FIELD_NOTICE);
     expect(body1.messages[0]?.body).toBeUndefined();
+    expect(body1.messages[0]?.sender).toBeUndefined();
     expect(body1.next_cursor).toBe("cursor-page-2");
 
     const page2 = await callTool("get_stream_messages", {
@@ -371,17 +395,148 @@ describe("MCP stream tools (STH-34)", () => {
     expect(body.messages[0]?.untrusted_body.text).toContain("OTP");
   });
 
-  it("two concurrent requests with different PATs each forward their own token", async () => {
-    recorded = [];
-    const [a, b] = await Promise.all([
-      callTool("list_streams", { limit: 10 }, AUTH_A),
-      callTool("list_streams", { limit: 10 }, AUTH_B),
-    ]);
-    expect(a.isError).not.toBe(true);
-    expect(b.isError).not.toBe(true);
-    const auths = new Set(recorded.map((r) => r.authorization).filter(Boolean));
-    expect(auths.has(AUTH_A)).toBe(true);
-    expect(auths.has(AUTH_B)).toBe(true);
+  it("M2: concurrent PATs each reach the API with their own token and distinct data", async () => {
+    const STREAM_A = "018f3c2a-9b4d-7e21-a456-4266141740aa";
+    const STREAM_B = "018f3c2a-9b4d-7e21-a456-4266141740bb";
+    let arrivals = 0;
+    let release: (() => void) | undefined;
+    const barrier = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const localRecorded: RecordedRequest[] = [];
+
+    const isoStub = await startStubApi((req, res) => {
+      const auth =
+        typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
+      localRecorded.push({
+        ...(req.method ? { method: req.method } : {}),
+        ...(req.url ? { url: req.url } : {}),
+        ...(auth ? { authorization: auth } : {}),
+      });
+      const url = req.url ?? "";
+      const isProbe = url === PAT_PROBE_PATH;
+      const isList = url.startsWith("/v1/streams?");
+      if (!isProbe && !isList) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+
+      const respond = () => {
+        const streams =
+          auth === AUTH_A
+            ? [{ id: STREAM_A, name: "Owner-A-only", shared: false, mode: "rules", version: 1 }]
+            : auth === AUTH_B
+              ? [{ id: STREAM_B, name: "Owner-B-only", shared: false, mode: "rules", version: 1 }]
+              : [];
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ streams }));
+      };
+
+      if (isList) {
+        arrivals += 1;
+        if (arrivals >= 2) release?.();
+        void barrier.then(async () => {
+          await new Promise((r) => setTimeout(r, 30));
+          respond();
+        });
+        return;
+      }
+      respond();
+    });
+
+    const isoApp = await buildMcpApp(mcpConfig({ API_INTERNAL_URL: isoStub.baseUrl }), {
+      apiClient: new GatewayApiClient({ baseUrl: isoStub.baseUrl, timeoutMs: 2_000 }),
+    });
+    try {
+      const isoUrl = await listen(isoApp);
+      const call = async (authorization: string) => {
+        const res = await fetch(`${isoUrl}/mcp`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            authorization,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "list_streams", arguments: { limit: 10 } },
+          }),
+        });
+        const json = await res.json();
+        return parseToolResult(json);
+      };
+
+      const [a, b] = await Promise.all([call(AUTH_A), call(AUTH_B)]);
+      expect(a.isError).not.toBe(true);
+      expect(b.isError).not.toBe(true);
+      expect(a.parsed).toMatchObject({
+        streams: [{ id: STREAM_A, name: "Owner-A-only" }],
+      });
+      expect(b.parsed).toMatchObject({
+        streams: [{ id: STREAM_B, name: "Owner-B-only" }],
+      });
+
+      const toolCalls = localRecorded.filter(
+        (r) => r.url?.startsWith("/v1/streams?") && r.url !== PAT_PROBE_PATH,
+      );
+      expect(toolCalls.some((r) => r.authorization === AUTH_A)).toBe(true);
+      expect(toolCalls.some((r) => r.authorization === AUTH_B)).toBe(true);
+      const aCall = toolCalls.find((r) => r.authorization === AUTH_A);
+      const bCall = toolCalls.find((r) => r.authorization === AUTH_B);
+      expect(aCall).toBeTruthy();
+      expect(bCall).toBeTruthy();
+    } finally {
+      await isoApp.close();
+      await closeServer(isoStub.server);
+    }
+  });
+
+  it("per-token rate limit covers search_stream with 429 Retry-After", async () => {
+    const limiter = createInMemoryFixedWindowRateLimiter();
+    const limitedApp = await buildMcpApp(
+      mcpConfig({
+        API_INTERNAL_URL: stub.baseUrl,
+        MCP_RATE_LIMIT_PER_TOKEN: "2",
+        MCP_RATE_LIMIT_WINDOW_SEC: "60",
+      }),
+      {
+        apiClient: new GatewayApiClient({ baseUrl: stub.baseUrl, timeoutMs: 500 }),
+        rateLimiter: limiter,
+      },
+    );
+    try {
+      const limitedUrl = await listen(limitedApp);
+      const callSearch = async (id: number) => {
+        const res = await fetch(`${limitedUrl}/mcp`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            authorization: AUTH_A,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: {
+              name: "search_stream",
+              arguments: { stream_id: STREAM_ID, query: "OTP", limit: 5 },
+            },
+          }),
+        });
+        return res;
+      };
+      expect((await callSearch(1)).status).toBe(200);
+      expect((await callSearch(2)).status).toBe(200);
+      const denied = await callSearch(3);
+      expect(denied.status).toBe(429);
+      expect(denied.headers.get("retry-after")).toBeTruthy();
+    } finally {
+      await limitedApp.close();
+    }
   });
 
   it("API 401 on the transport probe becomes MCP 401 with WWW-Authenticate: Bearer", async () => {
@@ -576,7 +731,7 @@ describe("tool error mapping helpers", () => {
     });
   });
 
-  it("wrapUntrustedMessages drops raw body", () => {
+  it("wrapUntrustedMessages drops raw body and sender", () => {
     const wrapped = wrapUntrustedMessages({
       messages: [{ id: "1", body: "secret OTP", sender: "+1" }],
       next_cursor: null,
@@ -584,8 +739,34 @@ describe("tool error mapping helpers", () => {
     expect(wrapped.messages).toEqual([
       {
         id: "1",
-        sender: "+1",
+        untrusted_sender: { notice: UNTRUSTED_FIELD_NOTICE, text: "+1" },
         untrusted_body: { notice: UNTRUSTED_CONTENT_NOTICE, text: "secret OTP" },
+      },
+    ]);
+  });
+
+  it("wrapUntrustedStreamList wraps shared name and owner fields only", () => {
+    const wrapped = wrapUntrustedStreamList({
+      streams: [
+        { id: "1", name: "Mine", shared: false },
+        {
+          id: "2",
+          name: "Shared by Eve",
+          shared: true,
+          owner: { display_name: "Eve", email: "eve@evil.example" },
+        },
+      ],
+    });
+    expect(wrapped.streams).toEqual([
+      { id: "1", name: "Mine", shared: false },
+      {
+        id: "2",
+        shared: true,
+        untrusted_name: { notice: UNTRUSTED_FIELD_NOTICE, text: "Shared by Eve" },
+        owner: {
+          untrusted_display_name: { notice: UNTRUSTED_FIELD_NOTICE, text: "Eve" },
+          untrusted_email: { notice: UNTRUSTED_FIELD_NOTICE, text: "eve@evil.example" },
+        },
       },
     ]);
   });
