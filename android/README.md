@@ -184,6 +184,81 @@ After installing the app and granting SMS permissions, inject a test SMS and
 follow the tags from `Receiver` → `Mapper` → `Queue` → `Work` → `Upload`.
 A permission drop or skipped PDU part logs at **WARN**.
 
+## OTP messages on Android 17
+
+Android 17 withholds some OTP messages from most apps for three hours. The
+gateway gets no `SMS_RECEIVED` broadcast for them, so nothing is queued or
+uploaded and no `SmsGw/Receiver` line is logged. Inbox queries are filtered
+during the delay too, and we found no code in Android that sends the broadcast
+again afterwards.
+
+| Message type | Example | Withheld from this app? |
+| --- | --- | --- |
+| WebOTP | Last line is `@example.com #123456` | Yes |
+| SMS Retriever | Ends with an 11-character app hash | Yes |
+| Ordinary OTP text | `Your code is 123456` | No, while `targetSdk` is below 37 |
+
+Raising `targetSdk` to 37 would delay ordinary OTP texts as well.
+
+### Allow OTP messages with adb
+
+Run this once per phone. It needs neither root nor a new build:
+
+```bash
+adb shell cmd appops set --uid com.sthuck.smsgateway READ_OTP_SMS allow
+
+# Check: should print "Uid mode: READ_OTP_SMS: allow"
+adb shell cmd appops get --uid com.sthuck.smsgateway READ_OTP_SMS
+```
+
+**Keep `--uid`.** Android uses the UID-level setting to decide who gets the
+broadcast; without the flag, only inbox queries are unlocked. The SMS
+permissions are still required. For the dev build, use
+`com.sthuck.smsgateway.dev`. To undo it, run the first command with `default`
+instead of `allow`.
+
+This was confirmed on a Samsung phone running Android 17. How long the setting
+lasts comes from reading the Android source and has not been tested:
+
+| Event | Setting kept? |
+| --- | --- |
+| App update (installed over the existing app) | Yes |
+| Reboot | Should be |
+| Uninstall and reinstall | No, run the command again |
+| "Reset app preferences" in Android settings | Probably not |
+| Major Android upgrade | Probably; check afterwards |
+
+### Detecting the setting in the app (not implemented)
+
+The app does not check this setting yet. It could do so without any extra
+permission, and show a setup prompt when OTP messages are blocked:
+
+```kotlin
+fun canReceiveOtpSms(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < 37) return true
+    val appOps = context.getSystemService(AppOpsManager::class.java)
+    return try {
+        appOps.unsafeCheckOpNoThrow(
+            "android:read_otp_sms", Process.myUid(), context.packageName,
+        ) == AppOpsManager.MODE_ALLOWED
+    } catch (e: IllegalArgumentException) {
+        false // this phone does not recognise the setting
+    }
+}
+```
+
+- The name is a string because the constant is not in the public SDK.
+- The check also returns `true` if the setting was applied without `--uid`, even
+  though the broadcast is still withheld.
+- The app cannot change the setting itself, so a prompt would have to show the
+  adb command.
+
+Sources: Android 17 behaviour changes for
+[all apps](https://developer.android.com/about/versions/17/behavior-changes-all)
+and [apps targeting API 37](https://developer.android.com/about/versions/17/behavior-changes-17),
+and the trusted app list in
+[`SmsManager.java`](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android17-release/telephony/java/android/telephony/SmsManager.java).
+
 ## Testing incoming SMS on the emulator
 
 Install the dev build, open the app, and grant **Receive SMS** and **Read SMS**
