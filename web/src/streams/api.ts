@@ -1,11 +1,14 @@
 import type { ApiClient, RequestOptions } from "../api/client";
 import type {
+  AnyStream,
+  Stream,
   CreateStreamRequest,
   CreateStreamShareRequest,
   PatchStreamRequest,
   PreviewStreamRequest,
+  IncomingShare,
+  IncomingShareList,
   PreviewStreamResponse,
-  Stream,
   StreamList,
   StreamMessageList,
   StreamShare,
@@ -30,7 +33,7 @@ export function streamMessagesPath(id: string, cursor?: string | null): string {
 export const listStreams = (api: Client) =>
   api.get<StreamList>(`/v1/streams?limit=${STREAM_LIST_LIMIT}`);
 
-export const getStream = (api: Client, id: string) => api.get<Stream>(streamPath(id));
+export const getStream = (api: Client, id: string) => api.get<AnyStream>(streamPath(id));
 
 export const getStreamMessages = (api: Client, id: string, cursor?: string | null) =>
   api.get<StreamMessageList>(streamMessagesPath(id, cursor));
@@ -56,3 +59,15 @@ export const createStreamShare = (api: Client, streamId: string, body: CreateStr
 
 export const revokeStreamShare = (api: Client, streamId: string, shareId: string) =>
   api.delete<void>(`${sharesPath(streamId)}/${encodeURIComponent(shareId)}`);
+
+export const listIncomingShares = (api: Client) =>
+  api.get<IncomingShareList>("/v1/shares/incoming");
+
+export const acceptShare = (api: Client, shareId: string) =>
+  api.post<IncomingShare>(`/v1/shares/${encodeURIComponent(shareId)}/accept`);
+
+export const declineShare = (api: Client, shareId: string) =>
+  api.post<IncomingShare>(`/v1/shares/${encodeURIComponent(shareId)}/decline`);
+
+export const leaveShare = (api: Client, shareId: string) =>
+  api.delete<void>(`/v1/shares/${encodeURIComponent(shareId)}`);

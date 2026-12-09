@@ -128,6 +128,28 @@ Calls go through the route loaders/actions (`streams/share-actions.ts`, `streams
 via the existing client and CSRF handling; `streamRoutes(api, { sharingEnabled })` only
 registers the share routes when enabled. Tests mock the client; there are no runtime mocks.
 
+## Shared with me (STH-76, behind `VITE_STREAM_SHARING_ENABLED`)
+
+With the flag on, grantees get:
+
+- A **Shared with me** nav item (`/shared`) with a badge for pending invites that can still be
+  accepted (pending and not past `expires_at`). The count comes from the app layout loader and
+  refreshes after every accept, decline or leave.
+- **`/shared`**: pending invites (Accept / Decline), accepted shares (Open, Leave with confirm) and
+  expired invites for context. Actions are route actions on fetchers, so the list and badge
+  update without a reload; a 404 (expired or withdrawn) shows a friendly inline message.
+- **Streams list**: streams shared with the user (`shared: true`) appear with "Shared by
+  <owner>" and no mode or backfill details.
+- **Read-only view** (`/streams/:id` for a shared stream): banner "Shared by <owner> — read-only",
+  messages through the normal stream messages endpoint with infinite scroll (an
+  `IntersectionObserver` sentinel plus a Load more fallback). It never shows rules, device, SIM,
+  match info, edit, delete or sharing controls.
+- A **404** on a stream (revoked, declined or expired share, or a deleted stream) shows a friendly
+  "No longer shared" state instead of an error page.
+
+With the flag off, shared streams are filtered out of the list, `/shared` is not registered and
+no grantee endpoint is called.
+
 Session boot uses `GET /v1/auth/me`; server/network errors during boot show
 **Retry** without clearing an existing session (401 still means sign-in required).
 

@@ -23,7 +23,7 @@ export function ShareInviteSuccess({ email, onAnother, onDone }: Props) {
         <button type="button" className="btn" onClick={onAnother}>
           Invite another person
         </button>
-        <button type="button" className="btn btn-primary" onClick={onDone}>
+        <button type="button" className="btn btn-primary" autoFocus onClick={onDone}>
           Done
         </button>
       </div>

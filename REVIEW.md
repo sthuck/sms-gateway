@@ -376,3 +376,11 @@ Recorded from the Code Reviewer while on the STH-47 keepalive branch. Not fixed 
 | 2026-12-09 | Docs | Email-claim trust (accepted risk) | medium | Any signed-in user whose account email matches can claim and accept, then read OTP/bank SMS. Decided by Aviad 9 Dec. | Add IdP precondition (no self-asserted/unverified emails) to `deployment-auth.md` or ADR; consider showing who accepted on `StreamShare`. |
 | 2026-12-09 | Docs | `share.read` audit actor | minor | Audit records `actor_type` user/agent but not whether a PAT or session read it. | Add token id or "via" metadata so owners can spot agent reads. |
 | 2026-12-09 | Docs | Uniform 404 detail string | minor | Uniform 404 example says "Stream not found" but is shared by share routes. | Use one neutral detail string everywhere so the string cannot distinguish cases. |
+
+## 2026-12-09 — PR #14 (STH-75 share dialog) follow-ups
+
+Source: [PR #14 review](https://github.com/sthuck/sms-gateway/pull/14#pullrequestreview-6256865706). M1 and m1, m2, m4, m5, m6 are fixed in this PR; only m3 stays open.
+
+| Date | Area | Location | Severity | Description | Suggestion |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-09 | Web | `web/src/streams/components/ShareRow.tsx:17-32` (m3, status open) | minor | Revoke is not optimistic: it confirms, disables the button while in flight, and the row updates through React Router revalidation after the action. A failure shows an inline error and leaves the row unchanged, so nothing needs rolling back. | Acceptable as is. Add an optimistic `revoked` badge only if the round trip feels slow in practice. |

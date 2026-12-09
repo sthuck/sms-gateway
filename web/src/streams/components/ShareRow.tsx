@@ -45,11 +45,11 @@ export function ShareRow({ share, streamName, now }: Props) {
           <button
             type="button"
             className="btn btn-danger"
-            aria-label={`Revoke ${share.invitee_email}`}
+            aria-label={`${status === "pending" ? "Cancel invite for" : "Revoke"} ${share.invitee_email}`}
             disabled={revoking}
             onClick={onRevoke}
           >
-            {revoking ? "Revoking…" : "Revoke"}
+            {status === "pending" ? "Cancel invite" : "Revoke"}
           </button>
         ) : null}
         {failure ? (

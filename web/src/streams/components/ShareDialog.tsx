@@ -1,4 +1,5 @@
 import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { focusableWithin, wrappedFocusIndex } from "../dialog-focus";
 
 type Props = {
@@ -6,6 +7,19 @@ type Props = {
   onClose: () => void;
   children: ReactNode;
 };
+
+/**
+ * Make everything outside the dialog inert while it is mounted (and restore it afterwards).
+ * A ref callback keeps this DOM bookkeeping out of an effect; `backdrop` lives in `document.body`.
+ */
+function inertBackground(backdrop: HTMLElement | null) {
+  if (!backdrop) return;
+  const background = [...document.body.children].filter(
+    (element) => element !== backdrop && !element.hasAttribute("inert"),
+  );
+  background.forEach((element) => element.setAttribute("inert", ""));
+  return () => background.forEach((element) => element.removeAttribute("inert"));
+}
 
 /** A modal dialog: labelled, closes on Escape or backdrop click, and keeps Tab inside. */
 export function ShareDialog({ title, onClose, children }: Props) {
@@ -27,8 +41,9 @@ export function ShareDialog({ title, onClose, children }: Props) {
     focusable[target]?.focus();
   };
 
-  return (
+  return createPortal(
     <div
+      ref={inertBackground}
       className="dialog-backdrop"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
@@ -50,6 +65,7 @@ export function ShareDialog({ title, onClose, children }: Props) {
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

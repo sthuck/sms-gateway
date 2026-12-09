@@ -131,12 +131,34 @@ export type Stream = {
   backfill_status: StreamBackfillStatus;
   created_at: string;
   updated_at: string;
-  /** `true` for a stream shared with the caller (Phase 7); omitted/false for own streams. */
-  shared?: boolean;
+  /** `false` for streams the caller owns (Phase 7); shared streams use `SharedStream`. */
+  shared?: false;
 };
 
+/** Owner of a stream shared with the caller; at least one field is set. */
+export type StreamOwnerRef = {
+  display_name?: string | null;
+  email?: string | null;
+};
+
+/** A stream shared with the caller: no rules or AI prompt are ever included. */
+export type SharedStream = {
+  id: string;
+  name: string;
+  mode: StreamMode;
+  version: number;
+  backfill_status: StreamBackfillStatus;
+  shared: true;
+  owner: StreamOwnerRef;
+  created_at: string;
+  updated_at: string;
+};
+
+/** What `GET /v1/streams` and `GET /v1/streams/{id}` return. */
+export type AnyStream = Stream | SharedStream;
+
 export type StreamList = {
-  streams: Stream[];
+  streams: AnyStream[];
   limit: number;
 };
 
@@ -173,23 +195,26 @@ export type PreviewStreamResponse = {
   limit: number;
 };
 
+/** Device, SIM and match fields are present on owned-stream pages only. */
 export type StreamMessage = {
   id: string;
   sender: string;
   body: string;
   received_at: string;
-  device_id: string;
-  sim_slot: number | null;
   direction: "inbound" | "outbound";
-  matched_by: "rule" | "ai";
-  confidence: number | null;
-  stream_version: number;
+  membership_seq: number;
+  device_id?: string;
+  sim_slot?: number | null;
+  matched_by?: "rule" | "ai";
+  confidence?: number | null;
+  stream_version?: number;
 };
 
 export type StreamMessageList = {
   messages: StreamMessage[];
   next_cursor: string | null;
   limit: number;
+  order: "received_at" | "sequence";
 };
 
 export type ShareStatus = "pending" | "active" | "declined" | "revoked" | "expired";
@@ -212,4 +237,19 @@ export type StreamShareList = {
 
 export type CreateStreamShareRequest = {
   email: string;
+};
+
+export type IncomingShare = {
+  id: string;
+  stream_id: string;
+  stream_name: string;
+  status: ShareStatus;
+  invited_at: string;
+  expires_at: string;
+  accepted_at: string | null;
+  owner: StreamOwnerRef;
+};
+
+export type IncomingShareList = {
+  shares: IncomingShare[];
 };
