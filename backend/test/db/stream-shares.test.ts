@@ -753,6 +753,28 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
     expect(other?.outcome).toBe("created");
   });
 
+  it("concurrent double-invite hits SAVEPOINT path with no 5xx", async () => {
+    await clearLiveShares(streamId, granteeId);
+    const email = "race-parallel@example.com";
+    const settled = await Promise.allSettled([
+      shares.insert({ ownerId, streamId, inviteeEmail: email }),
+      shares.insert({ ownerId, streamId, inviteeEmail: email }),
+    ]);
+    expect(settled.every((r) => r.status === "fulfilled")).toBe(true);
+    const outcomes = settled.map((r) =>
+      r.status === "fulfilled" ? r.value?.outcome : "rejected",
+    );
+    expect(outcomes.filter((o) => o === "created")).toHaveLength(1);
+    expect(outcomes.filter((o) => o === "existing")).toHaveLength(1);
+
+    const stillOk = await shares.insert({
+      ownerId,
+      streamId,
+      inviteeEmail: "race-parallel-other@example.com",
+    });
+    expect(stillOk?.outcome).toBe("created");
+  });
+
   it("re-invite after expiry yields a fresh pending share with a new expires_at", async () => {
     await clearLiveShares(streamId, granteeId);
     const email = "expired-reinvite@example.com";
