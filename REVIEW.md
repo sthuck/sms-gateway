@@ -312,7 +312,15 @@ Recorded from the Code Reviewer while on the STH-47 keepalive branch. Not fixed 
 | 2026-12-09 | Backend | `keyset-cursor.ts:19-20` | minor | Year range is clamped to 1970–2200; a stored row outside that window would 400 when encoded into a next cursor / when a client resumes. | Check whether ingest bounds `received_at`; widen or document if out-of-range rows are possible. |
 | 2026-12-09 | Backend | `owner-api.test.ts` `collect()` (~439, 511) | minor | Pagination test helpers have no iteration cap, so a broken cursor could hang the suite. | Cap the loop (e.g. `ids.length + 2`) and fail closed. |
 | 2026-12-09 | Backend | stream `listMessages` indexes | minor | Stream list filters `sm.stream_id` and orders by `m.received_at DESC, m.id DESC`; `idx_stream_membership_stream` is `(stream_id, created_at DESC)` on membership's own `created_at`, and `idx_messages_owner_received` does not include stream. | Consider denormalized `(stream_id, received_at DESC, message_id DESC)` on `stream_membership`, or document the limitation. |
-| 2026-12-09 | Backend | stream list order vs late membership | minor | Stream messages are ordered by `messages.received_at` (device receive time), not `stream_membership.created_at`. Reclassify / late upload with an older `received_at` can insert a membership behind a cursor the client already passed. | Acceptable for newest-first browse; for incremental consumption, order by membership `created_at` or add a separate "since" mechanism. |
+| 2026-12-09 | Backend | stream list order vs late membership | minor | Browse (`order=received_at`) still orders by `messages.received_at`. Resume (`order=sequence` / STH-80) uses commit-ordered `membership_seq` so late upload / reclassify are delivered after the resume cursor. | Keep browse as-is; agents/MCP must use `order=sequence`. |
+
+## 2026-12-09 — stream sharing PR #8 re-review deferred
+
+| Date | Area | Location | Severity | Description | Suggestion |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-09 | Backend | `pat-route-matrix.test.ts` ~291 | medium | The matrix skips `x-planned` share/invite ops entirely. If one goes live while its marker stays, nothing fails — even if the route accepts PATs. | Still call planned ops with a PAT and accept 403 or 404, or assert they have no Fastify route. |
+| 2026-12-09 | Backend | `pat-route-matrix.test.ts` ~260-267 | minor | The ticket check covers only secured ops, and ~263 requires at least one marker, so the suite fails once every marker is removed. | Allow zero markers, or assert against a known remaining planned set. |
+| 2026-12-09 | Backend | `x-planned` / `x-planned-pat` markers | minor | A marker can keep naming a ticket that is already Done after its route ships. | When landing the ticket, remove or update the marker in the same PR; optionally assert marker tickets are still open. |
 
 ## 2026-11-19 — PAT expiry / tokens UI (PR #43)
 

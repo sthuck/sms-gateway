@@ -69,6 +69,7 @@ export {
   ListStreamMessages,
   DEFAULT_STREAM_MESSAGES_LIMIT,
   MAX_STREAM_MESSAGES_LIMIT,
+  STREAM_MESSAGE_ORDERS,
   type ListStreamMessagesDeps,
   type ListStreamMessagesInput,
   type ListStreamMessagesResult,

@@ -105,7 +105,10 @@ describe.skipIf(!migratorOk)("catalog fingerprint catches privilege/role drift",
       // expected-catalog.json fingerprints the baseline (stamp target).
       // Post-baseline migrations (e.g. user_keys) appear only in the DB.
       const diffs = diffAgainstExpected(catalog).filter(
-        (d) => !/\b(user_keys|owner_access_tokens|lookup_owner_access_token)\b/.test(d),
+        (d) =>
+          !/\b(user_keys|owner_access_tokens|lookup_owner_access_token|membership_seq|last_membership_seq)\b/.test(
+            d,
+          ),
       );
       expect(diffs, formatCatalogDiffs(diffs)).toEqual([]);
     } finally {

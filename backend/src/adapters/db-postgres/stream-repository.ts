@@ -8,6 +8,8 @@ import type {
   StreamRule,
 } from "../../domain/stream/types.js";
 import type {
+  AddStreamMembershipsInput,
+  AddStreamMembershipsResult,
   InsertStreamInput,
   ListStreamMessagesInput,
   ListStreamMessagesResult,
@@ -33,7 +35,29 @@ type StreamRow = {
   updated_at: Date;
 };
 
+type MembershipListRow = {
+  id: string;
+  sender: string;
+  body_ciphertext: Buffer;
+  received_at: Date;
+  received_at_us: string | number | bigint;
+  device_id: string;
+  device_msg_id: string;
+  sim_slot: number | null;
+  direction: MessageDirection;
+  matched_by: StreamMatchedBy;
+  confidence: number | null;
+  stream_version: number;
+  membership_seq: string | number | bigint;
+};
+
 function epochUs(value: string | number | bigint): number {
+  if (typeof value === "bigint") return Number(value);
+  if (typeof value === "number") return value;
+  return Number(value);
+}
+
+function asNumber(value: string | number | bigint): number {
   if (typeof value === "bigint") return Number(value);
   if (typeof value === "number") return value;
   return Number(value);
@@ -54,8 +78,60 @@ function mapRow(row: StreamRow): Stream {
   };
 }
 
+function mapMembershipRow(row: MembershipListRow): StreamMessageRecord {
+  return {
+    id: row.id,
+    sender: row.sender,
+    bodyCiphertext: new Uint8Array(row.body_ciphertext),
+    receivedAt: row.received_at,
+    receivedAtUs: epochUs(row.received_at_us),
+    deviceId: row.device_id,
+    deviceMsgId: row.device_msg_id,
+    simSlot: row.sim_slot,
+    direction: row.direction,
+    matchedBy: row.matched_by,
+    confidence: row.confidence,
+    streamVersion: row.stream_version,
+    membershipSeq: asNumber(row.membership_seq),
+  };
+}
+
 function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * Allocate `count` commit-ordered membership_seq values for a stream.
+ *
+ * Why not BIGSERIAL: sequence nextval is assigned at INSERT time, not commit
+ * time. Two concurrent writers can allocate 11 and 12; if 12 commits first, a
+ * resume reader that already advanced past 12 will never see 11.
+ *
+ * This UPDATE locks the streams row until commit, so seq N becomes visible to
+ * readers only after the txn that owns it commits — and any earlier open txn
+ * still holding N-k is invisible too. Callers must INSERT membership rows in
+ * the same transaction.
+ */
+export async function allocateMembershipSeqs(
+  client: PoolClient,
+  streamId: string,
+  count: number,
+): Promise<number[] | null> {
+  if (!Number.isInteger(count) || count < 1) {
+    throw new Error("allocateMembershipSeqs requires count >= 1");
+  }
+  const { rows } = await client.query<{ last_membership_seq: string | number | bigint }>(
+    `UPDATE streams
+     SET last_membership_seq = last_membership_seq + $2
+     WHERE id = $1
+     RETURNING last_membership_seq`,
+    [streamId, count],
+  );
+  const last = rows[0]?.last_membership_seq;
+  if (last === undefined) return null;
+  const end = asNumber(last);
+  const start = end - count + 1;
+  return Array.from({ length: count }, (_, i) => start + i);
 }
 
 export class PgStreamRepository implements StreamRepository {
@@ -200,20 +276,28 @@ export class PgStreamRepository implements StreamRepository {
           return { messages: null };
         }
 
-        type MembershipRow = {
-          id: string;
-          sender: string;
-          body_ciphertext: Buffer;
-          received_at: Date;
-          received_at_us: string | number | bigint;
-          device_id: string;
-          device_msg_id: string;
-          sim_slot: number | null;
-          direction: MessageDirection;
-          matched_by: StreamMatchedBy;
-          confidence: number | null;
-          stream_version: number;
-        };
+        if (input.order === "sequence") {
+          const params: unknown[] = [input.streamId, input.limit];
+          let cursorClause = "";
+          if (input.afterSeq !== undefined) {
+            params.push(input.afterSeq);
+            cursorClause = `AND sm.membership_seq > $3`;
+          }
+          const { rows } = await client.query<MembershipListRow>(
+            `SELECT m.id, m.sender, m.body_ciphertext, m.received_at,
+                    (EXTRACT(EPOCH FROM m.received_at) * 1000000)::bigint AS received_at_us,
+                    m.device_id, m.device_msg_id, m.sim_slot, m.direction, sm.matched_by,
+                    sm.confidence, sm.stream_version, sm.membership_seq
+             FROM stream_membership sm
+             INNER JOIN messages m ON m.id = sm.message_id
+             WHERE sm.stream_id = $1
+               ${cursorClause}
+             ORDER BY sm.membership_seq ASC
+             LIMIT $2`,
+            params,
+          );
+          return { messages: rows.map(mapMembershipRow) };
+        }
 
         const params: unknown[] = [input.streamId, input.limit];
         let cursorClause = "";
@@ -224,11 +308,11 @@ export class PgStreamRepository implements StreamRepository {
           cursorClause = `AND (m.received_at, m.id) < ('epoch'::timestamptz + $3::bigint * interval '1 microsecond', $4::uuid)`;
         }
 
-        const { rows } = await client.query<MembershipRow>(
+        const { rows } = await client.query<MembershipListRow>(
           `SELECT m.id, m.sender, m.body_ciphertext, m.received_at,
                   (EXTRACT(EPOCH FROM m.received_at) * 1000000)::bigint AS received_at_us,
                   m.device_id, m.device_msg_id, m.sim_slot, m.direction, sm.matched_by,
-                  sm.confidence, sm.stream_version
+                  sm.confidence, sm.stream_version, sm.membership_seq
            FROM stream_membership sm
            INNER JOIN messages m ON m.id = sm.message_id
            WHERE sm.stream_id = $1
@@ -238,22 +322,62 @@ export class PgStreamRepository implements StreamRepository {
           params,
         );
 
-        const messages: StreamMessageRecord[] = rows.map((row) => ({
-          id: row.id,
-          sender: row.sender,
-          bodyCiphertext: new Uint8Array(row.body_ciphertext),
-          receivedAt: row.received_at,
-          receivedAtUs: epochUs(row.received_at_us),
-          deviceId: row.device_id,
-          deviceMsgId: row.device_msg_id,
-          simSlot: row.sim_slot,
-          direction: row.direction,
-          matchedBy: row.matched_by,
-          confidence: row.confidence,
-          streamVersion: row.stream_version,
-        }));
+        return { messages: rows.map(mapMembershipRow) };
+      }),
+    );
+  }
 
-        return { messages };
+  addMemberships(input: AddStreamMembershipsInput): Promise<AddStreamMembershipsResult | null> {
+    return withDbInfra("stream membership insert failed", () =>
+      withOwner(this.pool, input.ownerId, async (client) => {
+        if (input.items.length === 0) {
+          const exists = await client.query<{ id: string }>(
+            `SELECT id FROM streams WHERE id = $1`,
+            [input.streamId],
+          );
+          return exists.rows[0] ? { membershipSeqs: [] } : null;
+        }
+
+        const seqs = await allocateMembershipSeqs(client, input.streamId, input.items.length);
+        if (seqs === null) return null;
+
+        for (let i = 0; i < input.items.length; i += 1) {
+          const item = input.items[i]!;
+          const seq = seqs[i]!;
+          await client.query(
+            `INSERT INTO stream_membership (
+               stream_id, message_id, owner_id, matched_by, confidence,
+               stream_version, membership_seq
+             ) VALUES ($1, $2, app.current_owner_id(), $3, $4, $5, $6)`,
+            [
+              input.streamId,
+              item.messageId,
+              item.matchedBy,
+              item.confidence,
+              item.streamVersion,
+              seq,
+            ],
+          );
+        }
+
+        return { membershipSeqs: seqs };
+      }),
+    );
+  }
+
+  removeMembership(input: {
+    ownerId: string;
+    streamId: string;
+    messageId: string;
+  }): Promise<boolean> {
+    return withDbInfra("stream membership delete failed", () =>
+      withOwner(this.pool, input.ownerId, async (client) => {
+        const result = await client.query(
+          `DELETE FROM stream_membership
+           WHERE stream_id = $1 AND message_id = $2`,
+          [input.streamId, input.messageId],
+        );
+        return (result.rowCount ?? 0) > 0;
       }),
     );
   }

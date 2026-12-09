@@ -208,7 +208,7 @@ describe("outbound port contracts (null = not found; infra throws Infrastructure
       await expect(streams.findById(OWNER, OWNER)).resolves.toBeNull();
       await expect(streams.delete(OWNER, OWNER)).resolves.toBe(false);
       await expect(
-        streams.listMessages({ ownerId: OWNER, streamId: OWNER, limit: 10 }),
+        streams.listMessages({ ownerId: OWNER, streamId: OWNER, limit: 10, order: "received_at" }),
       ).resolves.toEqual({ messages: null });
 
       streams.fault.throwInfra = true;
@@ -228,7 +228,13 @@ describe("outbound port contracts (null = not found; infra throws Infrastructure
       ).rejects.toBeInstanceOf(InfrastructureError);
       await expect(streams.delete(OWNER, OWNER)).rejects.toBeInstanceOf(InfrastructureError);
       await expect(
-        streams.listMessages({ ownerId: OWNER, streamId: OWNER, limit: 10 }),
+        streams.listMessages({ ownerId: OWNER, streamId: OWNER, limit: 10, order: "received_at" }),
+      ).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(
+        streams.addMemberships({ ownerId: OWNER, streamId: OWNER, items: [] }),
+      ).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(
+        streams.removeMembership({ ownerId: OWNER, streamId: OWNER, messageId: OWNER }),
       ).rejects.toBeInstanceOf(InfrastructureError);
     });
 
@@ -478,8 +484,14 @@ describe("outbound port contracts (null = not found; infra throws Infrastructure
       await expect(ok.findById(OWNER, OWNER)).resolves.toBeNull();
       await expect(ok.delete(OWNER, OWNER)).resolves.toBe(false);
       await expect(
-        ok.listMessages({ ownerId: OWNER, streamId: OWNER, limit: 10 }),
+        ok.listMessages({ ownerId: OWNER, streamId: OWNER, limit: 10, order: "received_at" }),
       ).resolves.toEqual({ messages: null });
+      await expect(
+        ok.addMemberships({ ownerId: OWNER, streamId: OWNER, items: [] }),
+      ).resolves.toBeNull();
+      await expect(
+        ok.removeMembership({ ownerId: OWNER, streamId: OWNER, messageId: OWNER }),
+      ).resolves.toBe(false);
 
       const broken = new PgStreamRepository(exploding, queue);
       await expect(
@@ -498,7 +510,13 @@ describe("outbound port contracts (null = not found; infra throws Infrastructure
       ).rejects.toBeInstanceOf(InfrastructureError);
       await expect(broken.delete(OWNER, OWNER)).rejects.toBeInstanceOf(InfrastructureError);
       await expect(
-        broken.listMessages({ ownerId: OWNER, streamId: OWNER, limit: 10 }),
+        broken.listMessages({ ownerId: OWNER, streamId: OWNER, limit: 10, order: "received_at" }),
+      ).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(
+        broken.addMemberships({ ownerId: OWNER, streamId: OWNER, items: [] }),
+      ).rejects.toBeInstanceOf(InfrastructureError);
+      await expect(
+        broken.removeMembership({ ownerId: OWNER, streamId: OWNER, messageId: OWNER }),
       ).rejects.toBeInstanceOf(InfrastructureError);
     });
   });

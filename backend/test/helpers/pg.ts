@@ -228,12 +228,15 @@ export async function seedTwoOwners(admin: Pool): Promise<SeededOwners> {
       )
     ).rows[0]!.id;
 
+    await client.query(`UPDATE streams SET last_membership_seq = 1 WHERE id = ANY($1::uuid[])`, [
+      [streamA, streamB],
+    ]);
     await client.query(
       `INSERT INTO stream_membership (
-         stream_id, message_id, owner_id, matched_by, confidence, stream_version
+         stream_id, message_id, owner_id, matched_by, confidence, stream_version, membership_seq
        ) VALUES
-         ($1, $2, $3, 'rule', 1.0, 1),
-         ($4, $5, $6, 'ai', 0.9, 1)`,
+         ($1, $2, $3, 'rule', 1.0, 1, 1),
+         ($4, $5, $6, 'ai', 0.9, 1, 1)`,
       [streamA, messageA, userA, streamB, messageB, userB],
     );
 
