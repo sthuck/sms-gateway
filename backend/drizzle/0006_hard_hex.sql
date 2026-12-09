@@ -125,7 +125,10 @@ BEGIN
         WHERE other.stream_id = ss.stream_id
           AND other.grantee_id = p_viewer
           AND other.id IS DISTINCT FROM ss.id
-          AND other.status IN ('pending', 'active')
+          AND (
+            other.status = 'active'
+            OR (other.status = 'pending' AND other.expires_at > now())
+          )
       )
     )
   RETURNING ss.id, ss.stream_id, ss.status, ss.accepted_at, ss.ended_at;
@@ -164,7 +167,10 @@ BEGIN
       FROM stream_shares existing
       WHERE existing.stream_id = ss.stream_id
         AND existing.grantee_id = p_viewer
-        AND existing.status IN ('pending', 'active')
+        AND (
+          existing.status = 'active'
+          OR (existing.status = 'pending' AND existing.expires_at > now())
+        )
     )
   RETURNING ss.id, ss.stream_id, ss.invited_at, ss.expires_at;
 END;

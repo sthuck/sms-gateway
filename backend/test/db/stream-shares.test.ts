@@ -542,7 +542,17 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
     expect(after.messages).toBeNull();
   });
 
-  it("STH-83: two emails for one grantee cannot yield two live shares; revoke ends access", async () => {
+  /** Uniform 201 body from the request only (STH-84); never from an existing row. */
+  function uniformInviteBody(input: { streamId: string; inviteeEmail: string; expiresAt?: Date }) {
+    return {
+      invitee_email: input.inviteeEmail.trim().toLowerCase(),
+      status: "pending" as const,
+      stream_id: input.streamId,
+      expires_at_ms: (input.expiresAt ?? new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)).getTime(),
+    };
+  }
+
+  it("STH-83/84: two emails for one grantee → one live share; duplicate invite hides the row", async () => {
     await admin.query(
       `UPDATE stream_shares
        SET status = 'revoked', ended_at = now()
@@ -560,24 +570,27 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
       inviteeEmail: e1,
       granteeId,
     });
-    expect(first?.status).toBe("pending");
+    expect(first?.outcome).toBe("created");
+    if (first?.outcome !== "created") throw new Error("expected created");
+    expect(first.share.status).toBe("pending");
     const accepted = await shares.respond({
       viewerId: granteeId,
-      shareId: first!.id,
+      shareId: first.share.id,
       accept: true,
     });
     expect(accepted?.status).toBe("active");
 
     await admin.query(`UPDATE users SET email = $1 WHERE id = $2`, [e2, granteeId]);
 
-    // Owner invites E2 resolved to G: uniform create returns the existing live row.
+    // STH-84: duplicate by grantee → existing, no row data (not the active/E1 row).
     const secondInvite = await shares.insert({
       ownerId,
       streamId,
       inviteeEmail: e2,
       granteeId,
     });
-    expect(secondInvite?.id).toBe(first!.id);
+    expect(secondInvite).toEqual({ outcome: "existing" });
+    expect(secondInvite).not.toHaveProperty("share");
 
     const unbound = (
       await admin.query<{ id: string }>(
@@ -639,9 +652,9 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
     );
     const active = live.filter((r) => r.status === "active");
     expect(active).toHaveLength(1);
-    expect(active[0]?.id).toBe(first!.id);
+    expect(active[0]?.id).toBe(first.share.id);
 
-    expect(await shares.revoke(ownerId, streamId, first!.id)).toBe("revoked");
+    expect(await shares.revoke(ownerId, streamId, first.share.id)).toBe("revoked");
     const page = await shares.pageMessages({
       viewerId: granteeId,
       streamId,
@@ -649,6 +662,123 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
       order: "received_at",
     });
     expect(page.messages).toBeNull();
+  });
+
+  it("STH-84: duplicate invite and fresh invite synthesize identical 201 fields", async () => {
+    await clearLiveShares(streamId, granteeId);
+    const unknownEmail = "brand-new-unknown@example.com";
+    const knownEmail = "known-dup@example.com";
+
+    const fresh = await shares.insert({
+      ownerId,
+      streamId,
+      inviteeEmail: unknownEmail,
+    });
+    expect(fresh?.outcome).toBe("created");
+    if (fresh?.outcome !== "created") throw new Error("expected created");
+
+    const firstKnown = await shares.insert({
+      ownerId,
+      streamId,
+      inviteeEmail: knownEmail,
+      granteeId,
+    });
+    expect(firstKnown?.outcome).toBe("created");
+    if (firstKnown?.outcome !== "created") throw new Error("expected created");
+    await shares.respond({
+      viewerId: granteeId,
+      shareId: firstKnown.share.id,
+      accept: true,
+    });
+
+    const dupInput = {
+      ownerId,
+      streamId,
+      inviteeEmail: "Other.Address@Example.com",
+      granteeId,
+    };
+    const dup = await shares.insert(dupInput);
+    expect(dup).toEqual({ outcome: "existing" });
+
+    // HTTP builds 201 from the request for `existing`; compare to a fresh create's
+    // public fields (email, status, stream) — never the stored active/E1 row.
+    const fromExisting = uniformInviteBody({
+      streamId: dupInput.streamId,
+      inviteeEmail: dupInput.inviteeEmail,
+    });
+    const fromFresh = {
+      invitee_email: fresh.share.inviteeEmail,
+      status: fresh.share.status,
+      stream_id: fresh.share.streamId,
+    };
+    expect(fromExisting.invitee_email).toBe("other.address@example.com");
+    expect(fromExisting.status).toBe("pending");
+    expect(fromExisting.stream_id).toBe(streamId);
+    expect(fromFresh.status).toBe("pending");
+    expect(fromExisting.status).toBe(fromFresh.status);
+    expect(dup).not.toMatchObject({
+      share: expect.objectContaining({
+        id: firstKnown.share.id,
+        status: "active",
+        inviteeEmail: knownEmail,
+      }),
+    });
+    expect(JSON.stringify(dup)).not.toContain(firstKnown.share.id);
+    expect(JSON.stringify(dup)).not.toContain(knownEmail);
+  });
+
+  it("concurrent-style unique conflict on insert returns existing, never 5xx", async () => {
+    await clearLiveShares(streamId, granteeId);
+    const email = "race-invite@example.com";
+    const first = await shares.insert({ ownerId, streamId, inviteeEmail: email });
+    expect(first?.outcome).toBe("created");
+
+    // Second insert hits the invitee unique index; SAVEPOINT must keep the txn usable.
+    const second = await shares.insert({ ownerId, streamId, inviteeEmail: email });
+    expect(second).toEqual({ outcome: "existing" });
+
+    // Same stream still writable (transaction not aborted → no InfrastructureError).
+    const other = await shares.insert({
+      ownerId,
+      streamId,
+      inviteeEmail: "race-other@example.com",
+    });
+    expect(other?.outcome).toBe("created");
+  });
+
+  it("re-invite after expiry yields a fresh pending share with a new expires_at", async () => {
+    await clearLiveShares(streamId, granteeId);
+    const email = "expired-reinvite@example.com";
+    const past = new Date(Date.now() - 60_000);
+    const first = await shares.insert({
+      ownerId,
+      streamId,
+      inviteeEmail: email,
+      expiresAt: past,
+    });
+    expect(first?.outcome).toBe("created");
+    if (first?.outcome !== "created") throw new Error("expected created");
+    expect(first.share.status).toBe("expired");
+
+    const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const again = await shares.insert({
+      ownerId,
+      streamId,
+      inviteeEmail: email,
+      expiresAt: future,
+    });
+    expect(again?.outcome).toBe("created");
+    if (again?.outcome !== "created") throw new Error("expected created");
+    expect(again.share.id).not.toBe(first.share.id);
+    expect(again.share.status).toBe("pending");
+    expect(again.share.inviteeEmail).toBe(email);
+    expect(again.share.expiresAt.getTime()).toBeGreaterThan(Date.now());
+
+    const { rows } = await admin.query<{ id: string; status: string }>(
+      `SELECT id, status FROM stream_shares WHERE id = $1`,
+      [first.share.id],
+    );
+    expect(rows[0]?.status).toBe("revoked");
   });
 
   it("cross-owner share insert is rejected at the DB; self-grantee maps to ShareError 400", async () => {
@@ -673,6 +803,7 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
       ),
     ).rejects.toMatchObject({ code: "23503" });
 
+    await clearLiveShares(streamId, ownerId);
     await expect(
       shares.insert({
         ownerId,
@@ -783,15 +914,17 @@ describe.skipIf(!migratorOk)("stream_shares SECURITY DEFINER functions (STH-69)"
       inviteeEmail: "Owner.Invite@Example.com",
       granteeId,
     });
-    expect(created?.inviteeEmail).toBe("owner.invite@example.com");
-    expect(created?.status).toBe("pending");
-    expect(created?.id).toBeTruthy();
+    expect(created?.outcome).toBe("created");
+    if (created?.outcome !== "created") throw new Error("expected created");
+    expect(created.share.inviteeEmail).toBe("owner.invite@example.com");
+    expect(created.share.status).toBe("pending");
+    expect(created.share.id).toBeTruthy();
 
     const listed = await shares.listByStream(ownerId, streamId);
-    expect(listed?.some((s) => s.id === created!.id)).toBe(true);
+    expect(listed?.some((s) => s.id === created.share.id)).toBe(true);
 
-    const revoked = await shares.revoke(ownerId, streamId, created!.id);
+    const revoked = await shares.revoke(ownerId, streamId, created.share.id);
     expect(revoked).toBe("revoked");
-    expect(await shares.revoke(ownerId, streamId, created!.id)).toBe("already_ended");
+    expect(await shares.revoke(ownerId, streamId, created.share.id)).toBe("already_ended");
   });
 });

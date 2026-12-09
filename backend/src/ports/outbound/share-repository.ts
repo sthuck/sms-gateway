@@ -16,6 +16,17 @@ export type InsertStreamShareInput = {
   expiresAt?: Date;
 };
 
+/**
+ * Owner invite result (STH-84).
+ * - `created`: new pending row; safe to map to the 201 body.
+ * - `existing`: a live share already covers this stream/email or grantee — do
+ *   **not** expose that row. HTTP builds a uniform 201 from the request only
+ *   (requested email, `pending`, normal expiry; any id must be synthetic).
+ * - `null`: stream missing under the owner (caller → 404).
+ */
+export type InsertStreamShareResult =
+  { outcome: "created"; share: StreamShare } | { outcome: "existing" } | null;
+
 export type ListIncomingSharesInput = {
   viewerId: string;
 };
@@ -48,7 +59,7 @@ export type SharedStreamPageResult = {
 };
 
 /**
- * Stream sharing persistence (Phase 7 / STH-69 / STH-83).
+ * Stream sharing persistence (Phase 7 / STH-69 / STH-83 / STH-84).
  *
  * - Owner-scoped methods run under RLS (`withOwner`).
  * - Grantee-side methods call `SECURITY DEFINER` functions (no owner GUC).
@@ -63,10 +74,10 @@ export type SharedStreamPageResult = {
 export type ShareRepository = {
   /**
    * Insert a pending share for a stream the owner can see.
-   * Duplicate live share for the same invitee email or resolved grantee returns
-   * the existing row (uniform create response; no second live row).
+   * Retires expired pending rows for the same (stream, email|grantee) first.
+   * Duplicate live share → `{ outcome: "existing" }` with no row data (STH-84).
    */
-  insert(input: InsertStreamShareInput): Promise<StreamShare | null>;
+  insert(input: InsertStreamShareInput): Promise<InsertStreamShareResult>;
   /** List all shares for a stream owned by the caller (`expired` computed on read). */
   listByStream(ownerId: string, streamId: string): Promise<StreamShare[] | null>;
   /**

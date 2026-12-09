@@ -51,6 +51,7 @@ import type {
 } from "../../../src/ports/outbound/stream-repository.js";
 import type {
   InsertStreamShareInput,
+  InsertStreamShareResult,
   ListIncomingSharesInput,
   ShareRepository,
   SharedStreamPageInput,
@@ -1058,7 +1059,7 @@ export class MemoryShareRepository implements ShareRepository {
     this.messages.set(streamId, [...rows]);
   }
 
-  async insert(input: InsertStreamShareInput): Promise<StreamShare | null> {
+  async insert(input: InsertStreamShareInput): Promise<InsertStreamShareResult> {
     maybeFault(this.fault, "memory share insert failed");
     if (!this.streamMeta.has(input.streamId)) return null;
     const email = input.inviteeEmail.trim().toLowerCase();
@@ -1070,14 +1071,30 @@ export class MemoryShareRepository implements ShareRepository {
         "Share violates stream ownership or invite constraints",
       );
     }
-    const existing = [...this.shares.values()].find((s) => {
+    const now = Date.now();
+    for (const share of this.shares.values()) {
+      if (share.streamId !== input.streamId) continue;
+      if (share.status !== "pending") continue;
+      if (share.expiresAt.getTime() >= now) continue;
+      if (share.inviteeEmail === email || (granteeId != null && share.granteeId === granteeId)) {
+        share.status = "revoked";
+        share.endedAt = new Date();
+        share.endedBy = input.ownerId;
+      }
+    }
+    const existing = [...this.shares.values()].some((s) => {
       if (s.streamId !== input.streamId) return false;
-      if (s.status !== "pending" && s.status !== "active") return false;
-      return (granteeId != null && s.granteeId === granteeId) || s.inviteeEmail === email;
+      if (s.status === "active") {
+        return (granteeId != null && s.granteeId === granteeId) || s.inviteeEmail === email;
+      }
+      if (s.status === "pending" && s.expiresAt.getTime() > now) {
+        return (granteeId != null && s.granteeId === granteeId) || s.inviteeEmail === email;
+      }
+      return false;
     });
-    if (existing) return this.withEffectiveStatus(existing);
+    if (existing) return { outcome: "existing" };
     this.n += 1;
-    const now = new Date();
+    const createdAt = new Date();
     const share: StreamShare = {
       id: `10000000-0000-4000-8000-${String(this.n).padStart(12, "0")}`,
       ownerId: input.ownerId,
@@ -1085,15 +1102,15 @@ export class MemoryShareRepository implements ShareRepository {
       inviteeEmail: email,
       granteeId,
       status: "pending",
-      invitedAt: now,
-      expiresAt: input.expiresAt ?? new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000),
+      invitedAt: createdAt,
+      expiresAt: input.expiresAt ?? new Date(createdAt.getTime() + 14 * 24 * 60 * 60 * 1000),
       acceptedAt: null,
       endedAt: null,
       endedBy: null,
       lastReadAt: null,
     };
     this.shares.set(share.id, share);
-    return this.withEffectiveStatus(share);
+    return { outcome: "created", share };
   }
 
   async listByStream(ownerId: string, streamId: string): Promise<StreamShare[] | null> {
@@ -1162,14 +1179,13 @@ export class MemoryShareRepository implements ShareRepository {
     if (share.status !== "pending") return null;
     if (share.expiresAt.getTime() <= Date.now()) return null;
     if (input.accept) {
-      const conflict = [...this.shares.values()].some(
-        (s) =>
-          s.id !== share.id &&
-          s.streamId === share.streamId &&
-          s.granteeId === input.viewerId &&
-          (s.status === "pending" || s.status === "active") &&
-          !(s.status === "pending" && s.expiresAt.getTime() <= Date.now()),
-      );
+      const conflict = [...this.shares.values()].some((s) => {
+        if (s.id === share.id) return false;
+        if (s.streamId !== share.streamId) return false;
+        if (s.granteeId !== input.viewerId) return false;
+        if (s.status === "active") return true;
+        return s.status === "pending" && s.expiresAt.getTime() > Date.now();
+      });
       if (conflict) return null;
       share.status = "active";
       share.acceptedAt = new Date();
@@ -1217,13 +1233,12 @@ export class MemoryShareRepository implements ShareRepository {
       if (share.granteeId != null) continue;
       if (share.expiresAt.getTime() <= now) continue;
       if (share.inviteeEmail !== email) continue;
-      const conflict = [...this.shares.values()].some(
-        (s) =>
-          s.streamId === share.streamId &&
-          s.granteeId === input.viewerId &&
-          (s.status === "pending" || s.status === "active") &&
-          !(s.status === "pending" && s.expiresAt.getTime() <= now),
-      );
+      const conflict = [...this.shares.values()].some((s) => {
+        if (s.streamId !== share.streamId) return false;
+        if (s.granteeId !== input.viewerId) return false;
+        if (s.status === "active") return true;
+        return s.status === "pending" && s.expiresAt.getTime() > now;
+      });
       if (conflict) continue;
       share.granteeId = input.viewerId;
       claimed.push({ shareId: share.id, streamId: share.streamId });

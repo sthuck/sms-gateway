@@ -50,6 +50,13 @@
       "when": 1796806289329,
       "tag": "0006_hard_hex",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796806289330,
+      "tag": "0007_share_live_expiry",
+      "breakpoints": true
     }
   ]
 }

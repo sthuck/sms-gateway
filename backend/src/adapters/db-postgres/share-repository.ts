@@ -10,6 +10,7 @@ import type {
 import { InfrastructureError } from "../../domain/errors.js";
 import type {
   InsertStreamShareInput,
+  InsertStreamShareResult,
   ListIncomingSharesInput,
   ShareRepository,
   SharedStreamPageInput,
@@ -160,44 +161,70 @@ const SHARE_SELECT = `
   invited_at, expires_at, accepted_at, ended_at, ended_by, last_read_at
 `;
 
-async function findLiveDuplicate(
+/** True when a non-expired pending or active share already covers this key. */
+async function hasLiveDuplicate(
   client: PoolClient,
   streamId: string,
   opts: { inviteeEmail?: string; granteeId?: string | null },
-): Promise<StreamShare | null> {
+): Promise<boolean> {
   if (opts.granteeId) {
-    const byGrantee = await client.query<ShareRow>(
-      `SELECT ${SHARE_SELECT}
+    const byGrantee = await client.query<{ id: string }>(
+      `SELECT id
        FROM stream_shares
        WHERE stream_id = $1
          AND grantee_id = $2
-         AND status IN ('pending', 'active')
-       ORDER BY invited_at DESC, id DESC
+         AND (
+           status = 'active'
+           OR (status = 'pending' AND expires_at > now())
+         )
        LIMIT 1`,
       [streamId, opts.granteeId],
     );
-    if (byGrantee.rows[0]) return mapShare(byGrantee.rows[0]);
+    if (byGrantee.rows[0]) return true;
   }
   if (opts.inviteeEmail) {
-    const byEmail = await client.query<ShareRow>(
-      `SELECT ${SHARE_SELECT}
+    const byEmail = await client.query<{ id: string }>(
+      `SELECT id
        FROM stream_shares
        WHERE stream_id = $1
          AND invitee_email = $2
-         AND status IN ('pending', 'active')
-       ORDER BY invited_at DESC, id DESC
+         AND (
+           status = 'active'
+           OR (status = 'pending' AND expires_at > now())
+         )
        LIMIT 1`,
       [streamId, opts.inviteeEmail],
     );
-    if (byEmail.rows[0]) return mapShare(byEmail.rows[0]);
+    if (byEmail.rows[0]) return true;
   }
-  return null;
+  return false;
+}
+
+/** Move expired pending rows out of the live unique indexes before insert. */
+async function retireExpiredPending(
+  client: PoolClient,
+  streamId: string,
+  inviteeEmail: string,
+  granteeId: string | null,
+): Promise<void> {
+  await client.query(
+    `UPDATE stream_shares
+     SET status = 'revoked', ended_at = now(), ended_by = app.current_owner_id()
+     WHERE stream_id = $1
+       AND status = 'pending'
+       AND expires_at < now()
+       AND (
+         invitee_email = $2
+         OR ($3::uuid IS NOT NULL AND grantee_id = $3)
+       )`,
+    [streamId, inviteeEmail, granteeId],
+  );
 }
 
 export class PgShareRepository implements ShareRepository {
   constructor(private readonly pool: Pool) {}
 
-  insert(input: InsertStreamShareInput): Promise<StreamShare | null> {
+  insert(input: InsertStreamShareInput): Promise<InsertStreamShareResult> {
     return (async () => {
       try {
         return await withOwner(this.pool, input.ownerId, async (client) => {
@@ -210,11 +237,17 @@ export class PgShareRepository implements ShareRepository {
           const email = input.inviteeEmail.trim().toLowerCase();
           const granteeId = input.granteeId ?? null;
 
-          const existing = await findLiveDuplicate(client, input.streamId, {
-            inviteeEmail: email,
-            granteeId,
-          });
-          if (existing) return existing;
+          await retireExpiredPending(client, input.streamId, email, granteeId);
+
+          if (
+            await hasLiveDuplicate(client, input.streamId, {
+              inviteeEmail: email,
+              granteeId,
+            })
+          ) {
+            // STH-84: never return the existing row (enumeration oracle).
+            return { outcome: "existing" };
+          }
 
           const params: unknown[] = [input.streamId, email, granteeId];
           let expiresSql = "DEFAULT";
@@ -223,6 +256,8 @@ export class PgShareRepository implements ShareRepository {
             expiresSql = `$${params.length}`;
           }
 
+          // SAVEPOINT so a unique conflict does not abort the owner transaction (25P02).
+          await client.query("SAVEPOINT share_insert");
           try {
             const { rows } = await client.query<ShareRow>(
               `INSERT INTO stream_shares (
@@ -233,14 +268,12 @@ export class PgShareRepository implements ShareRepository {
                RETURNING ${SHARE_SELECT}`,
               params,
             );
-            return rows[0] ? mapShare(rows[0]) : null;
+            await client.query("RELEASE SAVEPOINT share_insert");
+            return rows[0] ? { outcome: "created", share: mapShare(rows[0]) } : null;
           } catch (err) {
+            await client.query("ROLLBACK TO SAVEPOINT share_insert");
             if (isUniqueViolation(err)) {
-              const dup = await findLiveDuplicate(client, input.streamId, {
-                inviteeEmail: email,
-                granteeId,
-              });
-              if (dup) return dup;
+              return { outcome: "existing" };
             }
             if (isShareConstraintViolation(err)) {
               throw new ShareError(
