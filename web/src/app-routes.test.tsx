@@ -63,7 +63,7 @@ describe("app routes (data router)", () => {
   it("serves the streams list route behind auth", async () => {
     fetchMock.mockImplementation(async (url: string) => {
       if (url.endsWith("/v1/auth/me")) return json(200, me);
-      if (url.includes("/v1/streams")) return json(200, { streams: [], limit: 100 });
+      if (url.includes("/v1/streams")) return json(200, { streams: [], limit: 200 });
       throw new Error(`unexpected ${url}`);
     });
     renderApp("/streams");
@@ -144,7 +144,7 @@ describe("app routes (data router)", () => {
     );
     fetchMock.mockImplementation(async (url: string) => {
       if (url.endsWith("/v1/auth/me")) return json(200, me);
-      if (url.includes("/v1/streams")) return json(200, { streams: [], limit: 100 });
+      if (url.includes("/v1/streams")) return json(200, { streams: [], limit: 200 });
       throw new Error(`unexpected ${url}`);
     });
     const router = renderApp("/");

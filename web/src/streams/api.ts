@@ -15,7 +15,7 @@ import type {
   StreamShareList,
 } from "../api/types";
 
-export const STREAM_LIST_LIMIT = 100;
+export const STREAM_LIST_LIMIT = 200;
 export const STREAM_MESSAGES_LIMIT = 50;
 
 type Client = Pick<ApiClient, "get" | "post" | "patch" | "delete">;
