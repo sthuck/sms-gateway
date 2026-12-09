@@ -408,6 +408,160 @@ describe("stream sharing (flag on)", () => {
   });
 });
 
+describe("stream sharing review follow-ups (flag on)", () => {
+  beforeEach(() => {
+    for (const fn of Object.values(api)) fn.mockReset();
+    shares = [];
+    currentStream = stream;
+    mockBackend();
+    api.post.mockResolvedValue(makePreview());
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("labels the in-flight invite button 'Inviting…', not 'Sending…', since no email is sent", async () => {
+    let finish!: () => void;
+    api.post.mockImplementation(
+      (path: string) =>
+        new Promise((resolve) => {
+          finish = () => resolve(makeShare({ status: "pending" }));
+          if (path !== sharesPath) resolve(makePreview());
+        }),
+    );
+    const user = userEvent.setup();
+    renderStreams(api as MockApi, `/streams/${stream.id}`, ON);
+    const dialog = await openDialog(user);
+
+    await user.type(within(dialog).getByLabelText("Email address"), "kid@example.com");
+    await user.click(within(dialog).getByRole("button", { name: "Send invite" }));
+
+    expect(await within(dialog).findByRole("button", { name: "Inviting…" })).toBeDisabled();
+    expect(within(dialog).queryByText(/Sending/)).not.toBeInTheDocument();
+    await act(async () => finish());
+  });
+
+  it("makes the background inert while the dialog is open and restores it on close", async () => {
+    const user = userEvent.setup();
+    const { container } = renderStreams(api as MockApi, `/streams/${stream.id}`, ON);
+    await openDialog(user);
+
+    expect(container).toHaveAttribute("inert");
+
+    await user.keyboard("{Escape}");
+    expect(container).not.toHaveAttribute("inert");
+  });
+
+  it("moves focus to the Done button on the success view instead of dropping it to the page", async () => {
+    api.post.mockImplementation(async (path: string) =>
+      path === sharesPath ? makeShare({ status: "pending" }) : makePreview(),
+    );
+    const user = userEvent.setup();
+    renderStreams(api as MockApi, `/streams/${stream.id}`, ON);
+    const dialog = await openDialog(user);
+
+    await user.type(within(dialog).getByLabelText("Email address"), "kid@example.com");
+    await user.click(within(dialog).getByRole("button", { name: "Send invite" }));
+
+    const done = await within(dialog).findByRole("button", { name: "Done" });
+    expect(done).toHaveFocus();
+  });
+
+  it("switches an invite from Pending to Expired while the page stays open", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    shares = [
+      makeShare({
+        id: "soon",
+        invitee_email: "late@example.com",
+        status: "pending",
+        expires_at: new Date(Date.now() + 10_000).toISOString(),
+        last_read_at: null,
+      }),
+    ];
+    renderStreams(api as MockApi, `/streams/${stream.id}`, ON);
+
+    const row = (await screen.findByText("late@example.com")).closest("tr") as HTMLElement;
+    expect(within(row).getByText("Pending")).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(31_000);
+    });
+
+    expect(within(row).getByText("Expired")).toBeInTheDocument();
+    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("lowercases and trims the email before inviting", async () => {
+    api.post.mockImplementation(async (path: string, body: { email: string }) =>
+      path === sharesPath
+        ? makeShare({ invitee_email: body.email, status: "pending" })
+        : makePreview(),
+    );
+    const user = userEvent.setup();
+    renderStreams(api as MockApi, `/streams/${stream.id}`, ON);
+    const dialog = await openDialog(user);
+
+    await user.type(within(dialog).getByLabelText("Email address"), "  Kid@Example.COM ");
+    await user.click(within(dialog).getByRole("button", { name: "Send invite" }));
+
+    expect(await within(dialog).findByRole("status")).toHaveTextContent(
+      "Invite created for kid@example.com.",
+    );
+    expect(api.post).toHaveBeenCalledWith(sharesPath, { email: "kid@example.com" });
+  });
+
+  it("rejects an implausible email inline without calling the API", async () => {
+    const user = userEvent.setup();
+    renderStreams(api as MockApi, `/streams/${stream.id}`, ON);
+    const dialog = await openDialog(user);
+    const input = within(dialog).getByLabelText("Email address");
+
+    await user.type(input, "not-an-email");
+    await user.click(within(dialog).getByRole("button", { name: "Send invite" }));
+
+    expect(await within(dialog).findByText("Enter a valid email address.")).toBeInTheDocument();
+    expect(input).toHaveAccessibleDescription("Enter a valid email address.");
+    expect(api.post.mock.calls.filter(([path]) => path === sharesPath)).toHaveLength(0);
+  });
+
+  it("calls the action Cancel invite for pending rows and Revoke for active rows", async () => {
+    shares = [
+      makeShare({
+        id: "p",
+        invitee_email: "pending@example.com",
+        status: "pending",
+        last_read_at: null,
+      }),
+      makeShare({ id: "a", invitee_email: "active@example.com", status: "active" }),
+    ];
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const user = userEvent.setup();
+    renderStreams(api as MockApi, `/streams/${stream.id}`, ON);
+
+    const cancel = await screen.findByRole("button", {
+      name: "Cancel invite for pending@example.com",
+    });
+    expect(cancel).toHaveTextContent("Cancel invite");
+    expect(screen.getByRole("button", { name: "Revoke active@example.com" })).toHaveTextContent(
+      "Revoke",
+    );
+
+    await user.click(cancel);
+    expect(confirm.mock.calls[0]?.[0]).toMatch(/Cancel the invite for pending@example.com/);
+  });
+
+  it("does not call the owner-only share endpoint when editing a stream shared with the caller (M1)", async () => {
+    currentStream = makeStream({ shared: true });
+    renderStreams(api as MockApi, `/streams/${stream.id}/edit`, ON);
+
+    await screen.findByLabelText("Name");
+    expect(shareCalls()).toHaveLength(0);
+    expect(screen.queryByText(/Changing rules changes what/)).not.toBeInTheDocument();
+  });
+});
+
 describe("stream sharing (flag off)", () => {
   beforeEach(() => {
     for (const fn of Object.values(api)) fn.mockReset();

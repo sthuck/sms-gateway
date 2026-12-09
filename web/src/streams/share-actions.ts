@@ -3,6 +3,7 @@ import type { ApiClient } from "../api/client";
 import type { CreateStreamShareRequest } from "../api/types";
 import { createStreamShare, revokeStreamShare } from "./api";
 import { runMutation } from "./loaders";
+import { normalizeEmail } from "./share-email";
 
 type Client = Pick<ApiClient, "get" | "post" | "patch" | "delete">;
 
@@ -39,7 +40,7 @@ export const inviteShareAction =
   ({ request, params }: LoaderFunctionArgs) =>
     runMutation(async (): Promise<InviteSucceeded> => {
       const body = (await request.json()) as CreateStreamShareRequest;
-      const email = body.email.trim();
+      const email = normalizeEmail(body.email);
       await createStreamShare(api, requireParam(params, "streamId"), { email });
       return { invited: true, email };
     });

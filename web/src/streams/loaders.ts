@@ -68,11 +68,14 @@ export const streamBuilderLoader =
   (api: Client, { sharingEnabled }: StreamLoaderOptions) =>
   async ({ params, request }: LoaderFunctionArgs): Promise<StreamBuilderData> => {
     const devicesRequest = fetchAllDevices(api).catch(() => [] as OwnerDevice[]);
-    const sharesRequest =
-      sharingEnabled && params.streamId
-        ? settle(() => listShares(api, params.streamId as string))
-        : Promise.resolve(null);
-    const stream = params.streamId ? await getStream(api, params.streamId) : null;
+    const streamRequest = params.streamId ? getStream(api, params.streamId) : Promise.resolve(null);
+    // Only owners can list shares; skip the call for a stream shared with the caller.
+    const sharesRequest = streamRequest.then((stream) =>
+      sharingEnabled && stream && !stream.shared ? settle(() => listShares(api, stream.id)) : null,
+    );
+    // A failed stream read is thrown below; this derived promise must not become unhandled.
+    sharesRequest.catch(() => undefined);
+    const stream = await streamRequest;
     const [devices, initialPreview, shares] = await Promise.all([
       devicesRequest,
       loadInitialPreview(api, stream, request.signal),
