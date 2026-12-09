@@ -416,7 +416,7 @@ Every clamp and cap the backend enforces. Keep this table, the OpenAPI contract 
 | Invite lifetime                                       | 14 days      | `SHARE_INVITE_TTL_MS` in `invite.ts`                                                                                                             |
 | Invitee email length                                  | 3..320 chars | `normalizeInviteEmail` in `invite.ts`                                                                                                            |
 
-The per-stream and pending-per-owner caps are a `COUNT` followed by an `INSERT` in one `READ COMMITTED` transaction with no row lock on the stream or owner, and the unique indexes only cover `(stream_id, invitee_email)` and `(stream_id, grantee_id)`. Concurrent invites can therefore overshoot a cap by the number of in-flight requests (a Backend ticket is being filed). The hourly invite and read rate limits do lock their bucket row (`FOR UPDATE`).
+The per-stream and pending-per-owner caps are a `COUNT` followed by an `INSERT` in one `withOwner` transaction. Before counting, `PgShareRepository.insert` takes a transaction-scoped advisory lock keyed on `owner_id` (`pg_advisory_xact_lock(hashtextextended('invite-caps:' || owner_id::text, 0))`), so concurrent invites for the same owner cannot overshoot either cap (STH-107). The unique indexes still only cover `(stream_id, invitee_email)` and `(stream_id, grantee_id)`. The hourly invite and read rate limits lock their bucket row (`FOR UPDATE`).
 
 ### Stream definitions
 
