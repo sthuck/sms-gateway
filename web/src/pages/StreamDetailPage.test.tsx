@@ -30,7 +30,7 @@ function mockStream(
       if (!page) throw new Error(`unexpected cursor ${cursor}`);
       return page;
     }
-    if (path.startsWith("/v1/streams?")) return { streams: [], limit: 100 };
+    if (path.startsWith("/v1/streams?")) return { streams: [], limit: 200 };
     throw new Error(`unexpected GET ${path}`);
   });
 }

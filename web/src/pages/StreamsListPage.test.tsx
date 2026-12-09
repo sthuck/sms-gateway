@@ -26,7 +26,7 @@ describe("StreamsListPage", () => {
         makeStream({ id: "c", name: "Pending one", backfill_status: "pending" }),
         makeStream({ id: "d", name: "Broken", backfill_status: "failed" }),
       ],
-      limit: 100,
+      limit: 200,
     });
     renderStreams(api as MockApi, "/streams");
 
@@ -45,11 +45,11 @@ describe("StreamsListPage", () => {
     expect(within(rows[2] as HTMLElement).getByText("Pending")).toBeInTheDocument();
     expect(within(rows[3] as HTMLElement).getByText("Failed")).toBeInTheDocument();
     expect(within(table).queryByRole("columnheader", { name: /count|messages/i })).toBeNull();
-    expect(api.get).toHaveBeenCalledWith("/v1/streams?limit=100");
+    expect(api.get).toHaveBeenCalledWith("/v1/streams?limit=200");
   });
 
   it("shows an empty state and links to the builder", async () => {
-    api.get.mockResolvedValue({ streams: [], limit: 100 });
+    api.get.mockResolvedValue({ streams: [], limit: 200 });
     const user = userEvent.setup();
     renderStreams(api as MockApi, "/streams");
 

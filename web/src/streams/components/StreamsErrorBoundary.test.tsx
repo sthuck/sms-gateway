@@ -23,7 +23,7 @@ describe("StreamsErrorBoundary", () => {
     api.get.mockRejectedValueOnce(
       new ApiError(401, "MFA required", { code: "mfa_required", status: 401 }),
     );
-    api.get.mockResolvedValue({ streams: [makeStream({ name: "Back again" })], limit: 100 });
+    api.get.mockResolvedValue({ streams: [makeStream({ name: "Back again" })], limit: 200 });
     const user = userEvent.setup();
     renderStreams(api as MockApi, "/streams");
 
