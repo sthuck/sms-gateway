@@ -166,6 +166,20 @@ Read `backend/docs/architecture-layers.md` and `backend/docs/rca/STH-46-infra-er
 - **Queue (`docs/queue.md`):** `pgboss` schema is **not** RLS-protected. Job payloads must contain **IDs only** (strict Zod schemas + forbidden-key guard rejecting `body`, `sender`, `text`, `ciphertext`, etc.). Publish inside the caller's DB transaction via `publishInTx`; make handlers idempotent via `claimProcessed` (`queue_processed_jobs`) inside `withOwner`.
 - **Regexes (stream rules):** Always compile user-supplied patterns via `Re2SafeRegexCompiler` (`src/adapters/re2/re2-compiler.ts`, linear-time `re2-wasm` + static guards + haystack length cap). Never pass user patterns directly to JS `RegExp`.
 
+## Security invariants / pre-push self-check
+
+Before pushing, walk this list. **Every PR body must answer it under a `Self-check` heading**: for each item write what you checked, or `n/a` with a reason (for example a docs-only PR). Reviewers reject a PR without it.
+
+- **(a) Uniformity.** Hidden cases must be indistinguishable: a resource that does not exist, belongs to someone else, is not shared with you, or is in a state you must not learn about. Compare the response body, the status code, list growth (does a list grow or not), the order in which cap and limit checks run, audit rows written, and timing. Background: STH-84 and STH-85.
+- **(b) Never key a tenant or identity by email.** Use `owner_id`, or the user id read from the row. `users.email` is not unique (STH-101), so an email lookup can hit the wrong account.
+- **(c) Audit writes** go in the same transaction as the state change and are keyed by the row's `owner_id`, so there is never a state change without its audit row, or the reverse.
+- **(d) Limits and clamps match everywhere.** SQL functions, the use case, the OpenAPI contract and the in-memory fakes must agree, with tests at max-1, max and max+1 (STH-103). When you change one, grep for the others. `docs/schema.md` has a `Limits` table to keep in sync.
+- **(e) Behaviour or validation change?** grep `web/` and `android/` for affected callers and update them in the same change or call out the follow-up (#24 and STH-105: the backend started rejecting empty `rules_json` and the web builder still allowed saving it).
+- **(f) Caps and rate limits that read and then write** need a lock or a constraint, not just a `COUNT(*)` followed by an `INSERT`. Name the one you used in the Self-check (row lock, advisory lock, unique index, `FOR UPDATE` on a bucket row, and so on).
+- **(g) Web.** The same checks apply to frontend code. Never show data the API did not intend to show (for example rules, device, SIM or match info on a shared stream, or whether an invitee has an account), even if a response happens to include it.
+
+Review workflow: report a PR to the reviewer as soon as it is open, without waiting for CI. Approval still requires green CI.
+
 ## Web UI (`web/`) Conventions
 
 - Routes (`web/src/app-routes.tsx`, React Router data router via `createBrowserRouter` in `App.tsx`): `/login`, `/`, `/inbox`, `/inbox/:messageId`, `/devices`, `/devices/pair`, `/tokens`, `/streams`, `/streams/new`, `/streams/:streamId`, `/streams/:streamId/edit`.
@@ -209,4 +223,4 @@ Read `backend/docs/architecture-layers.md` and `backend/docs/rca/STH-46-infra-er
 As a repository convention, keep the footer below updated with the latest git commit hash this file reflects whenever `AGENTS.md` is edited.
 
 ---
-Last updated at commit: `b71bd45cdc5d36c6b5bc1e7fd377a722cbbf62b3` (`b71bd45` — feat(streams): rule engine worker for live classification (STH-24))
+Last updated at commit: `6aac8a15398ca0e17e6d47d69645cd2597e53691` (`6aac8a1` — fix(streams): empty rules never match everything (STH-104) (#24))
