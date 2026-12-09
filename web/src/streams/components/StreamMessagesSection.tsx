@@ -18,9 +18,11 @@ export function StreamMessagesSection({ streamId, firstPage, shared = false }: P
     firstPage,
   );
   const revalidator = useRevalidator();
+  // After a failed load the sentinel is detached: retrying is the explicit button's job, or the
+  // end-of-list observer would hit the same failure again while the sentinel stays in view.
   const endOfList = useEndOfListRef(loadMore);
 
-  if (shared && loadFailure?.status === 404) return <StreamUnavailable />;
+  if (shared && loadFailure?.status === 404) return <StreamUnavailable variant="shared" />;
 
   return (
     <section aria-label="Member messages">
@@ -49,7 +51,7 @@ export function StreamMessagesSection({ streamId, firstPage, shared = false }: P
         </p>
       ) : null}
       {hasMore ? (
-        <p ref={shared ? endOfList : undefined}>
+        <p ref={shared && !loadFailure ? endOfList : undefined}>
           <button type="button" className="btn" disabled={loadingMore} onClick={loadMore}>
             {loadingMore ? "Loading…" : "Load more"}
           </button>

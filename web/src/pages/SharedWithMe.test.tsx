@@ -340,17 +340,25 @@ describe("shared streams in the streams list and the read-only view", () => {
     expect(await screen.findByText("Message m3")).toBeInTheDocument();
   });
 
-  it("shows the no-longer-shared state, not an error page, when the share was revoked", async () => {
+  it("shows a neutral not-found state, not an error page, when the share was revoked", async () => {
     state.revokedStreams.add("sh1");
     renderApp("/streams/sh1");
 
-    expect(await screen.findByRole("heading", { name: "No longer shared" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Stream not found" })).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("no longer shared with you");
-    expect(screen.queryByText(/Something went wrong|Stream not found/)).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Back to Shared with me" })).toHaveAttribute(
-      "href",
-      "/shared",
-    );
+    expect(screen.queryByRole("heading", { name: "No longer shared" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Something went wrong/)).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("main")).getByRole("link", { name: "Shared with me" }),
+    ).toHaveAttribute("href", "/shared");
+  });
+
+  it("shows a plain Stream not found on owned routes even with sharing on", async () => {
+    renderApp("/streams/nope/edit");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Stream not found.");
+    expect(within(screen.getByRole("main")).queryByText(/shared/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "No longer shared" })).not.toBeInTheDocument();
   });
 
   it("shows the no-longer-shared state in place when the share is revoked while scrolling", async () => {
@@ -362,6 +370,55 @@ describe("shared streams in the streams list and the read-only view", () => {
     await user.click(screen.getByRole("button", { name: "Load more" }));
 
     expect(await screen.findByRole("heading", { name: "No longer shared" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("does not retry in a loop after a failed load, only through the Load more button", async () => {
+    const observers: { callback: IntersectionObserverCallback; disconnected: boolean }[] = [];
+    class FakeObserver {
+      entry: { callback: IntersectionObserverCallback; disconnected: boolean };
+      constructor(callback: IntersectionObserverCallback) {
+        this.entry = { callback, disconnected: false };
+        observers.push(this.entry);
+      }
+      observe() {}
+      disconnect() {
+        this.entry.disconnected = true;
+      }
+    }
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    state.pageFailure = 500;
+    const user = userEvent.setup();
+    renderApp("/streams/sh1");
+    await screen.findByText("Message m1");
+    const pageLoads = () =>
+      requestedPaths(fetchMock).filter((p) => p.includes("/messages?") && p.includes("cursor=c2"));
+
+    await act(async () => {
+      const live = observers.filter((o) => !o.disconnected).at(-1);
+      live?.callback(
+        [{ isIntersecting: true } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+    });
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(pageLoads()).toHaveLength(1);
+    // The sentinel stays in view, but no observer is attached anymore, so nothing can retry.
+    expect(observers.filter((o) => !o.disconnected)).toHaveLength(0);
+    const created = observers.length;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    expect(pageLoads()).toHaveLength(1);
+    expect(observers).toHaveLength(created);
+
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    await waitFor(() => expect(pageLoads()).toHaveLength(2));
+
+    state.pageFailure = null;
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByText("Message m3")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
