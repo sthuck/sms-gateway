@@ -435,6 +435,13 @@ Source: [PR #24](https://github.com/sthuck/sms-gateway/pull/24) / [STH-104](http
 | 2026-12-09 | Backend | `preview-stream.ts:85` (M3)    | medium   | Preview accepts `[]` for `rules` and `hybrid` while create rejects it, so the builder can preview a definition the API will refuse to save.                        | Apply the same non-empty rules requirement for `rules`/`hybrid` on preview.                                      |
 | 2026-12-09 | Backend | STH-104 test gaps (M4)         | medium   | No tests for a mode-only PATCH, a PATCH that does not touch rules on an existing `[]` stream, or nested empty groups.                                              | Cover those create/update paths (and nested empty-group path specificity once M2 is fixed).                      |
 
+## 2026-12-09 — STH-92 MCP transport (non-blocking)
+
+| Date       | Area    | Location                         | Severity | Description                                                                                                                                                          | Suggestion                                                                                          |
+| ---------- | ------- | -------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 2026-12-09 | Backend | `adapters/mcp/app.ts` hijack path | minor    | Fastify `reply.hijack()` + SDK `handleRequest` works for Streamable HTTP JSON mode; inject()-based tests cannot exercise the success path and use a real listen instead. | Revisit if/when the SDK grows a first-class Fastify adapter; keep listen+fetch for protocol tests. |
+| 2026-12-09 | Backend | MCP Helm / Cloudflare            | info     | Transport ships with `mcp.enabled: false` unchanged; public URL, Access bypass/service tokens, and ConfigMap keys are STH-93.                                           | None for this PR.                                                                                   |
+
 ## 2026-12-09 — STH-24 rule engine review (MEDIUMs deferred)
 
 Source: [STH-24](https://linear.app/sthuck/issue/STH-24) review. Logged here without fixes. M6 (empty `rules_json` vacuous match) is STH-104.

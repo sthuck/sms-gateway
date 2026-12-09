@@ -22,7 +22,7 @@ function asCruiseResult(output: string | ICruiseResult): ICruiseResult {
 describe("architecture dependency rules", () => {
   it("loads .dependency-cruiser.cjs allow-lists with no violations", async () => {
     const result = await cruise(
-      ["src/domain", "src/application", "src/ports"],
+      ["src/domain", "src/application", "src/ports", "src/mcp.ts", "src/adapters/mcp"],
       {
         validate: true,
         ruleSet: { forbidden: depcruiseConfig.forbidden as never },

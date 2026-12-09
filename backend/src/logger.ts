@@ -135,16 +135,25 @@ export const REDACT_PATHS = [
   "connectionString",
   "connection_string",
 
-  // API keys + Cloudflare Access
+  // API keys + Cloudflare Access (edge only — never auth, never logged)
   "LLM_API_KEY",
   "apiKey",
   "api_key",
   "CF_ACCESS_CLIENT_SECRET",
   "DEVICE_CF_ACCESS_CLIENT_SECRET",
   "AGENT_CF_ACCESS_CLIENT_SECRET",
+  "cf-access-client-id",
   "cf-access-client-secret",
+  "cf-access-jwt-assertion",
+  "CF-Access-Client-Id",
+  "CF-Access-Client-Secret",
+  "CF-Access-Jwt-Assertion",
+  'headers["cf-access-client-id"]',
   'headers["cf-access-client-secret"]',
+  'headers["cf-access-jwt-assertion"]',
+  'req.headers["cf-access-client-id"]',
   'req.headers["cf-access-client-secret"]',
+  'req.headers["cf-access-jwt-assertion"]',
   "access_headers",
   "accessHeaders",
 ] as const;

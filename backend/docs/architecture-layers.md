@@ -19,7 +19,9 @@ Dependency rule: **inward only**, enforced as allow-lists in
 `.dependency-cruiser.cjs` (`pnpm lint:arch`). Domain/application/ports
 must not import adapters, `src/config.ts`, `src/app.ts`, or any npm
 package (pg, fastify, openid-client, jose, drizzle-orm, pg-boss, pino,
-undici, …). Negative proof lives in `test/architecture/`.
+undici, …). The MCP entrypoint (`src/mcp.ts`) and `src/adapters/mcp/`
+must not import `src/adapters/db-postgres` (STH-92). Negative proof lives
+in `test/architecture/` and `test/mcp/`.
 
 Thin re-exports under `src/device/` and `src/queue/` remain for test
 import stability; new code should import from `src/adapters/*`.

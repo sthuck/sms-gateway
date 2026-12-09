@@ -29,6 +29,13 @@ module.exports = {
       from: { path: "^src/application" },
       to: { path: "^src/(config|app)\\." },
     },
+    {
+      name: "mcp-no-db",
+      comment: "MCP process must not import db-postgres adapters (STH-92: no DATABASE_URL).",
+      severity: "error",
+      from: { path: "(^src/mcp\\.ts$|^src/adapters/mcp/)" },
+      to: { path: "^src/adapters/db-postgres" },
+    },
   ],
   options: {
     doNotFollow: {
