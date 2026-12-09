@@ -207,7 +207,11 @@ describe.skipIf(!migratorOk)("stream shares grantee API (STH-71)", () => {
       method: "POST",
       url: "/v1/streams",
       headers: await aliceHeaders(),
-      payload: { name: "Shared banks", mode: "rules", rules_json: [] },
+      payload: {
+        name: "Shared banks",
+        mode: "rules",
+        rules_json: [{ type: "sender_equals", value: "__inert__" }],
+      },
     });
     expect(created.statusCode).toBe(201);
     streamId = (created.json() as { id: string }).id;

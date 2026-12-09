@@ -226,6 +226,39 @@ describe("ClassifyMessage (STH-24)", () => {
     expect(notifier.events).toHaveLength(1);
   });
 
+  it("empty rules_json rules stream matches nothing", async () => {
+    const messages = new MemoryMessageRepository();
+    const streams = new MemoryStreamRepository();
+    await seedMessage(messages);
+    const empty = await streams.insert({
+      ownerId: OWNER,
+      name: "Empty",
+      mode: "rules",
+      rulesJson: [] as StreamRule[],
+      aiPrompt: null,
+    });
+    const live = await streams.insert({
+      ownerId: OWNER,
+      name: "Live",
+      mode: "rules",
+      rulesJson: [{ type: "body_keyword", match: "any", keywords: ["otp"] }],
+      aiPrompt: null,
+    });
+
+    const classify = new ClassifyMessage({
+      messages,
+      streams,
+      bodyCodec: new MemoryBodyCodec(),
+      ruleEvaluator: new DefaultRuleEvaluator(compileSafeRegex),
+      aiEvaluator: new NoopAiEvaluator(),
+      notifier: new RecordingNotifier(),
+    });
+
+    const result = await classify.execute({ ownerId: OWNER, messageId: MSG });
+    expect(result.matches.map((m) => m.streamId)).toEqual([live.id]);
+    expect(result.matches.some((m) => m.streamId === empty.id)).toBe(false);
+  });
+
   it("skips ai-only streams when AI is a noop (inactive for rules)", async () => {
     const messages = new MemoryMessageRepository();
     const streams = new MemoryStreamRepository();

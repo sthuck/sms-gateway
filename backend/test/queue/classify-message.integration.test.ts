@@ -310,6 +310,36 @@ describe.skipIf(!migratorOk || !appOk)("classify message.created (STH-24, postgr
     expect(asB.messageFound).toBe(false);
   });
 
+  it("empty rules_json stream matches nothing (STH-104)", async () => {
+    const empty = await streams.insert({
+      ownerId: ownerA,
+      name: "Empty rules",
+      mode: "rules",
+      rulesJson: [],
+      aiPrompt: null,
+    });
+    const live = await streams.insert({
+      ownerId: ownerA,
+      name: "Live OTP",
+      mode: "rules",
+      rulesJson: [{ type: "body_keyword", match: "any", keywords: ["otp"] }],
+      aiPrompt: null,
+    });
+
+    const messageId = await insertMessage({
+      ownerId: ownerA,
+      deviceId: deviceA,
+      sender: "+15551212",
+      body: "OTP should not fill empty stream",
+      deviceMsgId: "cls-empty-rules",
+    });
+
+    const result = await classify.execute({ ownerId: ownerA, messageId });
+    expect(result.matches.map((m) => m.streamId)).toEqual([live.id]);
+    expect(await countMemberships(empty.id)).toBe(0);
+    expect(await countMemberships(live.id)).toBe(1);
+  });
+
   it("skips malformed rules_json without failing the job", async () => {
     const good = await streams.insert({
       ownerId: ownerA,

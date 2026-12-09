@@ -70,6 +70,16 @@ export function validateRulesJson(
   return { ok: true, value: rules };
 }
 
+/** `rules` and `hybrid` evaluate rules; empty `rules_json` must not vacuous-match. */
+export function modeRequiresNonEmptyRules(mode: StreamMode): boolean {
+  return mode === "rules" || mode === "hybrid";
+}
+
+/** Shared field path for empty top-level lists and empty and/or groups (STH-104). */
+export function emptyRulesFieldError(): StreamFieldError {
+  return { path: "rules", message: "must not be empty" };
+}
+
 export function validateStreamName(name: unknown, path = "name"): StreamFieldError | null {
   if (typeof name !== "string" || name.trim().length === 0) {
     return { path, message: "must be a non-empty string" };
@@ -135,7 +145,7 @@ function parseRule(
       return null;
     }
     if (obj.rules.length === 0) {
-      issues.push({ path: `${path}.rules`, message: "must not be empty" });
+      issues.push(emptyRulesFieldError());
       return null;
     }
     const children: StreamRule[] = [];

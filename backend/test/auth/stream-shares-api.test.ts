@@ -176,7 +176,11 @@ describe.skipIf(!migratorOk)("stream shares owner API (STH-70)", () => {
       method: "POST",
       url: "/v1/streams",
       headers: await sessionHeaders(),
-      payload: { name: "Shared banks", mode: "rules", rules_json: [] },
+      payload: {
+        name: "Shared banks",
+        mode: "rules",
+        rules_json: [{ type: "sender_equals", value: "__inert__" }],
+      },
     });
     expect(created.statusCode).toBe(201);
     streamId = (created.json() as { id: string }).id;
@@ -365,7 +369,11 @@ describe.skipIf(!migratorOk)("stream shares owner API (STH-70)", () => {
         method: "POST",
         url: "/v1/streams",
         headers,
-        payload: { name: "Cap stream", mode: "rules", rules_json: [] },
+        payload: {
+          name: "Cap stream",
+          mode: "rules",
+          rules_json: [{ type: "sender_equals", value: "__inert__" }],
+        },
       })
     ).json() as { id: string };
 

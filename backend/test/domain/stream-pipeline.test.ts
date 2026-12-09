@@ -69,7 +69,7 @@ describe("stream evaluation pipeline (STH-24)", () => {
     expect(aiCalls).toBe(0);
   });
 
-  it("ai mode skips rules vacuous match and uses AI stage", async () => {
+  it("ai mode skips rules stage and uses AI even with empty rules", async () => {
     let aiCalls = 0;
     const countingAi: AiEvaluator = {
       async evaluate() {

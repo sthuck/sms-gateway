@@ -54,6 +54,20 @@ describe("stream rules validator", () => {
     expect(result.issues[0]?.path).toBe("rules_json");
   });
 
+  it("rejects empty and/or groups with path rules", () => {
+    const emptyAnd = validateRulesJson([{ type: "and", rules: [] }], compileSafeRegex);
+    expect(emptyAnd.ok).toBe(false);
+    if (!emptyAnd.ok) {
+      expect(emptyAnd.issues[0]?.path).toBe("rules");
+      expect(emptyAnd.issues[0]?.message).toMatch(/empty/i);
+    }
+    const emptyOr = validateRulesJson([{ type: "or", rules: [] }], compileSafeRegex);
+    expect(emptyOr.ok).toBe(false);
+    if (!emptyOr.ok) {
+      expect(emptyOr.issues[0]?.path).toBe("rules");
+    }
+  });
+
   it("rejects classic catastrophic backtracking pattern (a+)+$", () => {
     expect(isSafeRegexPattern("(a+)+$")).toBe(false);
     const result = validateRulesJson([{ type: "body_regex", pattern: "(a+)+$" }], compileSafeRegex);

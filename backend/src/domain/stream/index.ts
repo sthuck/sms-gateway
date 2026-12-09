@@ -40,8 +40,10 @@ export {
   type SafeRegexCompileResult,
 } from "./regex.js";
 export {
+  emptyRulesFieldError,
   formatRuleIssues,
   isStreamMode,
+  modeRequiresNonEmptyRules,
   validateAiPrompt,
   validateRulesJson,
   validateStreamMode,

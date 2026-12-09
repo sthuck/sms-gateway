@@ -70,7 +70,7 @@ describe("stream use cases", () => {
       ownerId: OWNER,
       name: "A",
       mode: "rules",
-      rulesJson: [],
+      rulesJson: [{ type: "sender_prefix", value: "+1" }],
     });
     expect(s.streams.published).toHaveLength(0);
 
@@ -97,6 +97,74 @@ describe("stream use cases", () => {
     });
     expect(s.streams.published).toHaveLength(2);
     expect(s.streams.published[1]?.version).toBe(3);
+  });
+
+  it("rejects empty rules_json for rules/hybrid create and update", async () => {
+    const s = stack();
+    await expect(
+      s.create.execute({
+        ownerId: OWNER,
+        name: "Empty",
+        mode: "rules",
+        rulesJson: [],
+      }),
+    ).rejects.toMatchObject({
+      code: "invalid_request",
+      status: 400,
+      errors: [{ path: "rules" }],
+    });
+
+    await expect(
+      s.create.execute({
+        ownerId: OWNER,
+        name: "Empty hybrid",
+        mode: "hybrid",
+        rulesJson: [],
+      }),
+    ).rejects.toMatchObject({
+      code: "invalid_request",
+      status: 400,
+      errors: [{ path: "rules" }],
+    });
+
+    const created = await s.create.execute({
+      ownerId: OWNER,
+      name: "AI",
+      mode: "ai",
+      rulesJson: [],
+    });
+    expect(created.rulesJson).toEqual([]);
+
+    const rulesStream = await s.create.execute({
+      ownerId: OWNER,
+      name: "Live",
+      mode: "rules",
+      rulesJson: [{ type: "sender_equals", value: "Bank" }],
+    });
+    await expect(
+      s.update.execute({
+        ownerId: OWNER,
+        streamId: rulesStream.id,
+        rulesJson: [],
+      }),
+    ).rejects.toMatchObject({
+      code: "invalid_request",
+      status: 400,
+      errors: [{ path: "rules" }],
+    });
+
+    await expect(
+      s.create.execute({
+        ownerId: OWNER,
+        name: "Empty group",
+        mode: "rules",
+        rulesJson: [{ type: "and", rules: [] }],
+      }),
+    ).rejects.toMatchObject({
+      code: "invalid_request",
+      status: 400,
+      errors: [{ path: "rules" }],
+    });
   });
 
   it("does not bump version or enqueue on name-only PATCH", async () => {
@@ -141,7 +209,12 @@ describe("stream use cases", () => {
     streams.fault.throwInfra = true;
     const create = new CreateStream({ streams, regex });
     await expect(
-      create.execute({ ownerId: OWNER, name: "A", mode: "rules" }),
+      create.execute({
+        ownerId: OWNER,
+        name: "A",
+        mode: "rules",
+        rulesJson: [{ type: "sender_equals", value: "Bank" }],
+      }),
     ).rejects.toBeInstanceOf(InfrastructureError);
   });
 });

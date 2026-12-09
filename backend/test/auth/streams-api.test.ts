@@ -304,12 +304,82 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
     expect(problem.errors?.[0]?.path).toBe("rules_json[0].pattern");
   });
 
+  it("rejects empty rules_json and empty groups with path rules (STH-104)", async () => {
+    const emptyCreate = await app.inject({
+      method: "POST",
+      url: "/v1/streams",
+      headers: aliceHeaders(),
+      payload: { name: "Empty", mode: "rules", rules_json: [] },
+    });
+    const emptyProblem = expectAuthProblem(userApi, "/v1/streams", "post", emptyCreate, 400) as {
+      code: string;
+      errors?: Array<{ path: string; message: string }>;
+    };
+    expect(emptyProblem.code).toBe("invalid_request");
+    expect(emptyProblem.errors?.[0]?.path).toBe("rules");
+    expect(emptyCreate.statusCode).not.toBe(500);
+
+    const emptyGroup = await app.inject({
+      method: "POST",
+      url: "/v1/streams",
+      headers: aliceHeaders(),
+      payload: { name: "Empty group", mode: "rules", rules_json: [{ type: "or", rules: [] }] },
+    });
+    const groupProblem = expectAuthProblem(userApi, "/v1/streams", "post", emptyGroup, 400) as {
+      errors?: Array<{ path: string }>;
+    };
+    expect(groupProblem.errors?.[0]?.path).toBe("rules");
+
+    const created = await app.inject({
+      method: "POST",
+      url: "/v1/streams",
+      headers: aliceHeaders(),
+      payload: {
+        name: "Patchable",
+        mode: "rules",
+        rules_json: [{ type: "sender_equals", value: "Bank" }],
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const { id } = created.json() as { id: string };
+
+    const emptyPatch = await app.inject({
+      method: "PATCH",
+      url: `/v1/streams/${id}`,
+      headers: aliceHeaders(),
+      payload: { rules_json: [] },
+    });
+    const patchProblem = expectAuthProblem(
+      userApi,
+      "/v1/streams/{id}",
+      "patch",
+      emptyPatch,
+      400,
+    ) as {
+      errors?: Array<{ path: string }>;
+    };
+    expect(patchProblem.errors?.[0]?.path).toBe("rules");
+    expect(emptyPatch.statusCode).not.toBe(500);
+
+    const aiOk = await app.inject({
+      method: "POST",
+      url: "/v1/streams",
+      headers: aliceHeaders(),
+      payload: { name: "AI empty ok", mode: "ai", rules_json: [] },
+    });
+    expect(aiOk.statusCode).toBe(201);
+  });
+
   it("RLS: owner B cannot read/patch/delete owner A's stream (404)", async () => {
     const created = await app.inject({
       method: "POST",
       url: "/v1/streams",
       headers: aliceHeaders(),
-      payload: { name: "Private", mode: "rules", rules_json: [] },
+      payload: {
+        name: "Private",
+        mode: "rules",
+        rules_json: [{ type: "sender_equals", value: "__inert__" }],
+      },
     });
     const { id } = created.json() as { id: string };
 
@@ -446,7 +516,11 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
       method: "POST",
       url: "/v1/streams",
       headers: aliceHeaders(),
-      payload: { name: "Membership", mode: "rules", rules_json: [] },
+      payload: {
+        name: "Membership",
+        mode: "rules",
+        rules_json: [{ type: "sender_equals", value: "__inert__" }],
+      },
     });
     const streamId = (created.json() as { id: string }).id;
 
@@ -562,7 +636,11 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
       method: "POST",
       url: "/v1/streams",
       headers: aliceHeaders(),
-      payload: { name: "µs membership", mode: "rules", rules_json: [] },
+      payload: {
+        name: "µs membership",
+        mode: "rules",
+        rules_json: [{ type: "sender_equals", value: "__inert__" }],
+      },
     });
     const streamId = (created.json() as { id: string }).id;
 
@@ -679,7 +757,11 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
       method: "POST",
       url: "/v1/streams",
       headers: aliceHeaders(),
-      payload: { name: "bad cursor", mode: "rules", rules_json: [] },
+      payload: {
+        name: "bad cursor",
+        mode: "rules",
+        rules_json: [{ type: "sender_equals", value: "__inert__" }],
+      },
     });
     const streamId = (created.json() as { id: string }).id;
     const sampleId = "00000000-0000-4000-8000-000000000099";
@@ -729,7 +811,7 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
       method: "POST",
       url: "/v1/streams:preview",
       headers: { "content-type": "application/json" },
-      payload: { mode: "rules", rules_json: [] },
+      payload: { mode: "rules", rules_json: [{ type: "sender_equals", value: "__inert__" }] },
     });
     expectAuthProblem(userApi, "/v1/streams:preview", "post", res, 401);
   });
@@ -756,7 +838,11 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
       method: "POST",
       url: "/v1/streams",
       headers: aliceHeaders(),
-      payload: { name: "resume late", mode: "rules", rules_json: [] },
+      payload: {
+        name: "resume late",
+        mode: "rules",
+        rules_json: [{ type: "sender_equals", value: "__inert__" }],
+      },
     });
     const streamId = (created.json() as { id: string }).id;
     const deviceId = await ensureDevice();
@@ -882,7 +968,11 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
       method: "POST",
       url: "/v1/streams",
       headers: aliceHeaders(),
-      payload: { name: "resume reclass", mode: "rules", rules_json: [] },
+      payload: {
+        name: "resume reclass",
+        mode: "rules",
+        rules_json: [{ type: "sender_equals", value: "__inert__" }],
+      },
     });
     const streamId = (created.json() as { id: string }).id;
     const deviceId = await ensureDevice();
@@ -952,7 +1042,11 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
       method: "POST",
       url: "/v1/streams",
       headers: aliceHeaders(),
-      payload: { name: "resume pages", mode: "rules", rules_json: [] },
+      payload: {
+        name: "resume pages",
+        mode: "rules",
+        rules_json: [{ type: "sender_equals", value: "__inert__" }],
+      },
     });
     const streamId = (created.json() as { id: string }).id;
     const deviceId = await ensureDevice();
@@ -1024,7 +1118,11 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
       method: "POST",
       url: "/v1/streams",
       headers: aliceHeaders(),
-      payload: { name: "cursor modes", mode: "rules", rules_json: [] },
+      payload: {
+        name: "cursor modes",
+        mode: "rules",
+        rules_json: [{ type: "sender_equals", value: "__inert__" }],
+      },
     });
     const streamId = (created.json() as { id: string }).id;
     const encode = (payload: unknown) =>
@@ -1071,7 +1169,11 @@ describe.skipIf(!migratorOk)("streams owner API (STH-23)", () => {
       method: "POST",
       url: "/v1/streams",
       headers: aliceHeaders(),
-      payload: { name: "resume concurrency", mode: "rules", rules_json: [] },
+      payload: {
+        name: "resume concurrency",
+        mode: "rules",
+        rules_json: [{ type: "sender_equals", value: "__inert__" }],
+      },
     });
     const streamId = (created.json() as { id: string }).id;
     const deviceId = await ensureDevice();

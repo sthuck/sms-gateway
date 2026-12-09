@@ -57,12 +57,12 @@ export function prepareRules(rules: StreamRule[], compile: CompileSafeRegex): Pr
 }
 
 /**
- * Top-level `rules_json` is an implicit AND. Empty array matches everything
- * (vacuous truth — useful for ai-only definitions when only rules are run).
+ * Top-level `rules_json` is an implicit AND. Empty array matches nothing
+ * (STH-104 — never treat [] as "match everything").
  */
 export function evaluatePrepared(prepared: PreparedRules, message: MessageView): RuleEvalResult {
   if (prepared.root.length === 0) {
-    return { matched: true, matchedRule: null };
+    return { matched: false, matchedRule: null };
   }
   if (prepared.root.length === 1) {
     return evalNode(prepared.root[0]!, message);
@@ -158,6 +158,10 @@ function prepareLeaf(rule: LeafRule, compile: CompileSafeRegex): PreparedLeaf {
 
 function evalNode(node: PreparedNode, message: MessageView): RuleEvalResult {
   if (node.kind === "and") {
+    // Empty groups match nothing (same policy as top-level []).
+    if (node.children.length === 0) {
+      return { matched: false, matchedRule: null };
+    }
     for (const child of node.children) {
       const result = evalNode(child, message);
       if (!result.matched) return { matched: false, matchedRule: null };
@@ -165,6 +169,9 @@ function evalNode(node: PreparedNode, message: MessageView): RuleEvalResult {
     return { matched: true, matchedRule: { path: node.path, type: "and" } };
   }
   if (node.kind === "or") {
+    if (node.children.length === 0) {
+      return { matched: false, matchedRule: null };
+    }
     for (const child of node.children) {
       const result = evalNode(child, message);
       if (result.matched) {
