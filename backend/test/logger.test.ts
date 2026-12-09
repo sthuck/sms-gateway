@@ -1,6 +1,12 @@
 import pino from "pino";
 import { describe, expect, it } from "vitest";
-import { REDACT_CENSOR, buildLoggerOptions, sanitizeUrl } from "../src/logger.js";
+import {
+  PROBE_PATHS,
+  REDACT_CENSOR,
+  buildLoggerOptions,
+  isProbePath,
+  sanitizeUrl,
+} from "../src/logger.js";
 
 function captureLog(logFn: (logger: pino.Logger) => void): string[] {
   const lines: string[] = [];
@@ -14,6 +20,16 @@ function captureLog(logFn: (logger: pino.Logger) => void): string[] {
 }
 
 describe("logger redaction", () => {
+  it("recognizes probe paths with or without query strings", () => {
+    expect(PROBE_PATHS).toEqual(["/healthz", "/readyz"]);
+    expect(isProbePath("/healthz")).toBe(true);
+    expect(isProbePath("/readyz")).toBe(true);
+    expect(isProbePath("/readyz?fresh=1")).toBe(true);
+    expect(isProbePath("/v1/devices")).toBe(false);
+    expect(isProbePath("/mcp")).toBe(false);
+    expect(isProbePath("/healthz/extra")).toBe(false);
+  });
+
   it("redacts message body fields", () => {
     const lines = captureLog((logger) => {
       logger.info({ body: "Your code is 123456", sender: "+15551234567" }, "ingest");

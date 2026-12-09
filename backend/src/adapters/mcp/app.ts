@@ -1,7 +1,12 @@
-import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import Fastify, {
+  LogController,
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+} from "fastify";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { toFastifyTrustProxy } from "../../config.js";
-import { buildLoggerOptions, sanitizeUrl } from "../../logger.js";
+import { buildLoggerOptions, isProbePath, sanitizeUrl } from "../../logger.js";
 import { GatewayApiClient } from "./api-client.js";
 import {
   isOriginAllowed,
@@ -37,6 +42,11 @@ export type BuildMcpAppOptions = {
   ipRateLimiter?: McpRateLimiter;
   /** Test-only destination that receives newline-delimited JSON log lines. */
   loggerDestination?: { write(chunk: string): void };
+  /**
+   * Optional readiness check (tests / future deps). On throw, logs at warn and
+   * returns 503 — success responses stay `{ status: "ready" }`.
+   */
+  readyCheck?: () => Promise<void>;
 };
 
 export async function buildMcpApp(
@@ -48,6 +58,9 @@ export async function buildMcpApp(
     logger: options.loggerDestination
       ? { ...loggerOptions, stream: options.loggerDestination }
       : loggerOptions,
+    logController: new LogController({
+      disableRequestLogging: (request) => isProbePath(request.url),
+    }),
     requestIdHeader: "x-request-id",
     bodyLimit: config.bodyLimitBytes,
     trustProxy: toFastifyTrustProxy(config.trustProxy),
@@ -79,7 +92,23 @@ export async function buildMcpApp(
     createInMemoryFixedWindowRateLimiter({ maxBuckets: config.rateLimitMaxBuckets });
 
   app.get("/healthz", async () => ({ status: "ok" }));
-  app.get("/readyz", async () => ({ status: "ready" }));
+  app.get("/readyz", async (_request, reply) => {
+    if (!options.readyCheck) {
+      return { status: "ready" };
+    }
+    try {
+      await options.readyCheck();
+      return reply.send({ status: "ready" });
+    } catch (err) {
+      // disableRequestLogging suppresses Fastify's automatic error lines for
+      // probe paths — log the failure on the root logger explicitly.
+      app.log.warn(
+        { err: err instanceof Error ? err.message : String(err) },
+        "readiness check failed",
+      );
+      return reply.code(503).type("application/json").send({ status: "not_ready" });
+    }
+  });
 
   app.route({
     method: ["GET", "DELETE"],

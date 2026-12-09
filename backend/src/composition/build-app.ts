@@ -1,9 +1,9 @@
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { LogController, type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
 import type { Pool } from "pg";
 import { toFastifyTrustProxy, type Config } from "../config.js";
 import type { AccessHeadersMap } from "../domain/access-headers.js";
-import { buildLoggerOptions, sanitizeUrl } from "../logger.js";
+import { buildLoggerOptions, isProbePath, sanitizeUrl } from "../logger.js";
 import { healthRoutes } from "../routes/health.js";
 import { createPool } from "../adapters/db-postgres/pool.js";
 import {
@@ -72,6 +72,9 @@ export async function buildApp(
     logger: options.loggerDestination
       ? { ...loggerOptions, stream: options.loggerDestination }
       : loggerOptions,
+    logController: new LogController({
+      disableRequestLogging: (request) => isProbePath(request.url),
+    }),
     requestIdHeader: "x-request-id",
     bodyLimit: 1_048_576,
     trustProxy: toFastifyTrustProxy(config.trustProxy),
