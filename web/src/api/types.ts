@@ -9,6 +9,12 @@ export type ProblemCode =
   | "internal_error"
   | string;
 
+export type ProblemFieldError = {
+  /** Field path such as `rules_json[0].rules[1].pattern` or `name`. */
+  path: string;
+  message: string;
+};
+
 export type ProblemBody = {
   type?: string;
   title?: string;
@@ -17,6 +23,7 @@ export type ProblemBody = {
   instance?: string;
   code?: ProblemCode;
   retryable?: boolean;
+  errors?: ProblemFieldError[];
 };
 
 export type Me = {
@@ -83,4 +90,102 @@ export type OwnerAccessTokenCreated = OwnerAccessToken & {
 
 export type OwnerAccessTokenList = {
   tokens: OwnerAccessToken[];
+};
+
+export type StreamMode = "rules" | "ai" | "hybrid";
+
+export type StreamBackfillStatus = "pending" | "running" | "completed" | "failed";
+
+export type SenderEqualsRule = { type: "sender_equals"; value: string };
+export type SenderPrefixRule = { type: "sender_prefix"; value: string };
+export type SenderRegexRule = { type: "sender_regex"; pattern: string };
+export type BodyKeywordRule = {
+  type: "body_keyword";
+  match: "any" | "all";
+  keywords: string[];
+};
+export type BodyRegexRule = { type: "body_regex"; pattern: string };
+export type DeviceRule = { type: "device"; device_id: string };
+export type SimSlotRule = { type: "sim_slot"; slot: number };
+export type AndGroup = { type: "and"; rules: StreamRule[] };
+export type OrGroup = { type: "or"; rules: StreamRule[] };
+
+export type StreamRule =
+  | SenderEqualsRule
+  | SenderPrefixRule
+  | SenderRegexRule
+  | BodyKeywordRule
+  | BodyRegexRule
+  | DeviceRule
+  | SimSlotRule
+  | AndGroup
+  | OrGroup;
+
+export type Stream = {
+  id: string;
+  name: string;
+  mode: StreamMode;
+  rules_json: StreamRule[];
+  ai_prompt: string | null;
+  version: number;
+  backfill_status: StreamBackfillStatus;
+  created_at: string;
+  updated_at: string;
+};
+
+export type StreamList = {
+  streams: Stream[];
+  limit: number;
+};
+
+export type CreateStreamRequest = {
+  name: string;
+  mode: StreamMode;
+  rules_json?: StreamRule[];
+  ai_prompt?: string | null;
+};
+
+export type PatchStreamRequest = Partial<CreateStreamRequest>;
+
+export type PreviewStreamRequest = {
+  mode: StreamMode;
+  rules_json?: StreamRule[];
+  ai_prompt?: string | null;
+  limit?: number;
+};
+
+export type PreviewMatch = {
+  message_id: string;
+  sender: string;
+  received_at: string;
+  body_snippet: string;
+  matched_rule: { path: string; type: string } | null;
+};
+
+export type PreviewStreamResponse = {
+  matches: PreviewMatch[];
+  evaluated: number;
+  matched: number;
+  ai_evaluated: boolean;
+  note: string | null;
+  limit: number;
+};
+
+export type StreamMessage = {
+  id: string;
+  sender: string;
+  body: string;
+  received_at: string;
+  device_id: string;
+  sim_slot: number | null;
+  direction: "inbound" | "outbound";
+  matched_by: "rule" | "ai";
+  confidence: number | null;
+  stream_version: number;
+};
+
+export type StreamMessageList = {
+  messages: StreamMessage[];
+  next_cursor: string | null;
+  limit: number;
 };

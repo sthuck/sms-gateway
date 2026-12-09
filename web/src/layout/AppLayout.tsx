@@ -12,6 +12,7 @@ export function AppLayout() {
         </Link>
         <nav className="nav" aria-label="Main">
           <Link to="/inbox">Inbox</Link>
+          <Link to="/streams">Streams</Link>
           <Link to="/devices">Devices</Link>
           <Link to="/tokens">Tokens</Link>
           <Link to="/devices/pair">Add device</Link>

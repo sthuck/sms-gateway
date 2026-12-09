@@ -12,7 +12,7 @@ SMS Gateway forwards incoming SMS from an Android app to a self-hosted backend w
 
 - **Implemented:**
   - **Backend (`backend/`):** Fastify 5 API (Node 22, ESM TypeScript), Postgres 16 + Drizzle ORM migrations + `FORCE RLS`, OIDC/MFA browser sessions + Bearer JWTs, read-only owner PATs (`smsg_pat_…`, default-deny), device pairing + ES256 signed requests + Postgres replay cache & rate limits, batch SMS ingestion (`POST /v1/messages:batch`), per-user AES-256-GCM envelope encryption (`user_keys` + file KEK), owner REST API for messages, devices, streams (CRUD + RE2 rule preview), and PATs, plus pg-boss queue infrastructure and worker entrypoint.
-  - **Web UI (`web/`):** React 19 + TypeScript + Vite SPA with OIDC login, device pairing (QR + short code + polling), inbox (filters, decrypted body search, cursor pagination, message detail/delete), devices (list/rename/revoke), and PAT management (create once / revoke).
+  - **Web UI (`web/`):** React 19 + TypeScript + Vite SPA with OIDC login, device pairing (QR + short code + polling), inbox (filters, decrypted body search, cursor pagination, message detail/delete), devices (list/rename/revoke), PAT management (create once / revoke), and streams (list with backfill status badge, stream builder with debounced live match preview, detail with member messages/edit/delete).
   - **Android (`android/`):** Kotlin + Jetpack Compose + Hilt + Room (v4) + WorkManager app (`com.sthuck.smsgateway`): `SmsReceiver` + multipart PDU reassembly, Room outbox + `content_key_counters`, WorkManager batch uploader (`≤100` msgs / `≤1 MiB`), Android Keystore ES256 signing, QR / deep-link (`smsgw://pair`) pairing, `specialUse` keepalive foreground service, and signed GitHub Releases + Obtainium pipeline.
 - **Stubs / Deferred:**
   - `backend/src/mcp.ts`: MCP server entrypoint stub (no SDK tools/transport yet).
@@ -168,7 +168,8 @@ Read `backend/docs/architecture-layers.md` and `backend/docs/rca/STH-46-infra-er
 
 ## Web UI (`web/`) Conventions
 
-- Routes (`web/src/App.tsx`): `/login`, `/`, `/inbox`, `/inbox/:messageId`, `/devices`, `/devices/pair`, `/tokens`.
+- Routes (`web/src/app-routes.tsx`, React Router data router via `createBrowserRouter` in `App.tsx`): `/login`, `/`, `/inbox`, `/inbox/:messageId`, `/devices`, `/devices/pair`, `/tokens`, `/streams`, `/streams/new`, `/streams/:streamId`, `/streams/:streamId/edit`.
+- **Streams data loading:** streams pages use route loaders/actions/fetchers (`web/src/streams/`). Loaders run outside React and use `api/route-client.ts`, which forwards 401s to `AuthProvider`. Avoid `useEffect`: schedule the debounced preview from change handlers; keep pure logic (rule-tree updates, error-path mapping, latest-wins debounce) in plain TS modules with unit tests. `VITE_STREAMS_AI_ENABLED=true` reveals the AI mode placeholder (default off).
 - **Same-origin cookies + CSRF:** Browser talks to `/v1/*` on the same origin (Vite proxies `/v1` → `http://127.0.0.1:8080` locally). Unsafe methods read the `sms_csrf` cookie and send `X-CSRF-Token`.
 - **No secrets in client bundle:** Never put secrets in `VITE_*` variables. Leave `VITE_APK_DOWNLOAD_URL` unset/configurable — do not invent a URL.
 - **PAT handling:** Show newly created PAT secret once in-page; never persist it in `localStorage`/`sessionStorage`.
@@ -208,4 +209,4 @@ Read `backend/docs/architecture-layers.md` and `backend/docs/rca/STH-46-infra-er
 As a repository convention, keep the footer below updated with the latest git commit hash this file reflects whenever `AGENTS.md` is edited.
 
 ---
-Last updated at commit: `af546c904fb5a44caa1e2de80ee5421084d71f32` (`af546c9` — Merge pull request #45 from sthuck/cursor/review-md-consolidate-2b00, 2026-11-19)
+Last updated at commit: `1e4a3033b5fd14de89e89f4d3a24a3b179ef2f87` (`1e4a303` — fix(pagination): move stream list onto µs keyset cursor (STH-79) (#7))

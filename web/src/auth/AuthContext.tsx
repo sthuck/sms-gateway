@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError, createApiClient, startLoginRedirect, type ApiClient } from "../api/client";
+import { bindRouteApiUnauthorized } from "../api/route-client";
 import type { Me } from "../api/types";
 
 type AuthStatus = "loading" | "authenticated" | "anonymous" | "boot_error";
@@ -83,6 +84,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => bindRouteApiUnauthorized(onUnauthorized), [onUnauthorized]);
 
   const logout = useCallback(async () => {
     try {

@@ -391,3 +391,210 @@ code {
     height: auto;
   }
 }
+
+.page.builder-page {
+  width: min(72rem, 100%);
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.section-head .actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.35rem 1rem;
+  margin: 0 0 1.25rem;
+}
+
+.summary-grid dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.summary-grid dd {
+  margin: 0;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.8rem;
+  background: #fff;
+}
+
+.badge-pending {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+}
+
+.badge-running {
+  background: #e8f0ff;
+  border-color: var(--primary);
+}
+
+.badge-completed {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+}
+
+.badge-failed {
+  background: var(--err-bg);
+  border-color: var(--err-border);
+}
+
+.builder {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+@media (max-width: 56rem) {
+  .builder {
+    grid-template-columns: 1fr;
+  }
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0 0 1rem;
+}
+
+.form-field label {
+  font-weight: 600;
+}
+
+.builder-rules {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.75rem;
+  margin: 0 0 1rem;
+}
+
+.rule-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.rule-group .rule-group {
+  border-left: 3px solid var(--primary);
+  padding-left: 0.75rem;
+}
+
+.rule-group-header,
+.rule-row,
+.rule-add,
+.keyword-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.rule-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.rule-node {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.5rem;
+}
+
+.rule-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  flex: 1 1 14rem;
+}
+
+.keyword-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.mono {
+  font-family: var(--mono);
+}
+
+.field-error {
+  color: var(--err-border);
+  font-size: 0.85rem;
+  margin: 0;
+  flex-basis: 100%;
+}
+
+input[aria-invalid="true"],
+select[aria-invalid="true"] {
+  border-color: var(--err-border);
+  background: var(--err-bg);
+}
+
+.builder-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.preview-panel {
+  position: sticky;
+  top: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  padding: 0.75rem;
+  overflow-x: auto;
+}
+
+.preview-panel h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.preview-summary {
+  margin: 0 0 0.5rem;
+}
+
+.preview-snippet {
+  max-width: 16rem;
+  overflow-wrap: anywhere;
+}
+
+.rule-summary {
+  margin: 0.25rem 0 0.25rem 1.25rem;
+  padding: 0;
+}
+
+.builder input[type="text"],
+.builder select {
+  font: inherit;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: #fff;
+}
